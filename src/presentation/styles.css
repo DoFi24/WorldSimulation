@@ -1,0 +1,455 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  overflow: hidden;
+  background: #0b1018;
+  color: #eaf0f7;
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  user-select: none;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  touch-action: none;
+}
+
+.panel {
+  position: fixed;
+  background: rgba(14, 20, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  backdrop-filter: blur(14px);
+}
+
+body.bare .panel {
+  display: none;
+}
+
+.top {
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+  padding: 8px 12px;
+}
+
+.group {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.status {
+  gap: 10px;
+  min-width: 250px;
+}
+
+.left,
+.right {
+  top: var(--top, 64px);
+  bottom: 100px;
+  overflow-y: auto;
+  padding: 10px;
+  scrollbar-width: thin;
+}
+
+.left {
+  left: 10px;
+  width: 232px;
+}
+
+.right {
+  right: 10px;
+  width: 244px;
+  bottom: 296px;
+}
+
+.bottom {
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  height: 80px;
+  display: grid;
+  grid-template-columns: 340px 1fr 340px;
+  gap: 18px;
+  align-items: center;
+  padding: 10px 14px;
+}
+
+h3 {
+  margin: 10px 2px 5px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8fa3bd;
+}
+
+h3:first-child {
+  margin-top: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+button,
+select {
+  font: inherit;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+button.active {
+  background: #2f6fdd;
+}
+
+button.accent {
+  border-color: #4f8ef0;
+}
+
+option {
+  color: #111;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  margin: 6px 0;
+}
+
+.slider input {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: #4f8ef0;
+}
+
+.brush {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.past {
+  min-width: 0;
+}
+
+.timeline {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  min-height: 18px;
+}
+
+.moment {
+  flex: 1;
+  max-width: 34px;
+  height: 18px;
+  padding: 0;
+  background: rgba(120, 170, 255, 0.35);
+}
+
+.probe {
+  white-space: pre-line;
+  font-size: 12px;
+  color: #b8c8dc;
+}
+
+.muted {
+  color: #8fa3bd;
+}
+
+.left p {
+  margin-top: 12px;
+  font-size: 11px;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 10px;
+}
+
+nav button {
+  flex: 1 0 30%;
+  padding: 5px 2px;
+  font-size: 12px;
+}
+
+.chronicle {
+  list-style: none;
+}
+
+.chronicle li {
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.chronicle li.linked {
+  cursor: pointer;
+}
+
+.chronicle li.linked:hover {
+  color: #8fc0ff;
+}
+
+.chronicle time {
+  display: block;
+  font-size: 11px;
+  color: #8fa3bd;
+}
+
+.charts canvas {
+  width: 100%;
+  height: 40px;
+}
+
+.charts figure {
+  margin-bottom: 8px;
+}
+
+.check {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.years {
+  left: 252px;
+  right: 264px;
+  bottom: 100px;
+  height: 40px;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 0 16px;
+}
+
+.years > span {
+  min-width: 62px;
+  white-space: nowrap;
+}
+
+.track {
+  position: relative;
+  flex: 1;
+  height: 100%;
+}
+
+.track::before,
+.passed {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 15px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.track::before {
+  right: 0;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.passed {
+  background: #4f8ef0;
+}
+
+.tick {
+  position: absolute;
+  bottom: 3px;
+  transform: translateX(-50%);
+  font-size: 10px;
+  color: #8fa3bd;
+}
+
+.mark {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border-radius: 50%;
+  transform: translateX(-50%);
+}
+
+.mark.good,
+.mark.good:hover {
+  top: 4px;
+  background: #6fd36a;
+}
+
+.mark.trouble,
+.mark.trouble:hover {
+  top: 13px;
+  background: #ff7a5c;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 148px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(14, 20, 30, 0.85);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s;
+}
+
+.toast.shown {
+  opacity: 1;
+}
+
+.notice {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 40px;
+  text-align: center;
+  font-size: 17px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 1100px) {
+  .bottom {
+    grid-template-columns: 300px 1fr;
+  }
+  
+  .probe {
+    display: none;
+  }
+}
+
+.card {
+  top: var(--top, 64px);
+  right: 264px;
+  width: 248px;
+  max-height: calc(100vh - 180px);
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.card dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin-bottom: 8px;
+}
+
+.card dt {
+  color: #8fa3bd;
+}
+
+.card dd {
+  text-align: right;
+}
+
+.card .long {
+  grid-column: 1 / -1;
+}
+
+.card dd.long {
+  text-align: left;
+  margin-bottom: 4px;
+}
+
+.card p {
+  font-size: 11px;
+  margin-bottom: 5px;
+}
+
+.wide {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.chronicle small {
+  display: block;
+  color: #d9b36c;
+  font-size: 11px;
+}
+
+.minimap {
+  right: 10px;
+  bottom: 100px;
+  width: 244px;
+  height: 188px;
+  display: grid;
+  place-items: center;
+}
+
+.minimap canvas {
+  width: 172px;
+  height: 172px;
+  border-radius: 8px;
+  cursor: crosshair;
+}
+
+.row {
+  display: block;
+  width: 100%;
+  margin-bottom: 3px;
+  text-align: left;
+}
+
+.hint {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 380px;
+  padding: 16px;
+}
+
+.hint p {
+  margin-bottom: 8px;
+}
+
+body:has(#notice) .hint {
+  visibility: hidden;
+}
+
+.filter {
+  margin-bottom: 6px;
+}
+
+.card .gist {
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.card .gist.trouble {
+  color: #ffb08a;
+}
+
+.card summary {
+  margin: 8px 0 6px;
+  color: #8fa3bd;
+  cursor: pointer;
+}
