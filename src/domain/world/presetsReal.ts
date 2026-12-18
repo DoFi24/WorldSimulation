@@ -53,6 +53,34 @@ function sampleGrid(data: ArrayLike<number>, size: number, u: number, v: number)
   return top * (1 - fy) + bottom * fy
 }
 
+const coverAt = (city: RealCity, u: number, v: number): number => {
+  const size = city.coverSize
+  const column = Math.min(size - 1, Math.max(0, Math.round(u * (size - 1))))
+  const row = Math.min(size - 1, Math.max(0, Math.round(v * (size - 1))))
+  return Number(city.cover[row * size + column])
+}
+
+function withCover(column: Column, cover: number, arid: boolean): Column {
+  switch (cover) {
+    case 1:
+      return { ...column, vegetation: Math.max(column.vegetation, 0.85), moisture: Math.max(column.moisture, 0.5), woods: 0.3 }
+    case 2:
+      return { ...column, vegetation: Math.max(column.vegetation, 0.5), woods: -0.2 }
+    case 3:
+      return { ...column, vegetation: arid ? Math.max(column.vegetation, 0.7) : 0.7, soil: 0.9, moisture: Math.max(column.moisture, 0.5), woods: -0.6 }
+    case 4:
+      return { ...column, vegetation: 0.12, soil: 0.2, loose: Math.min(column.loose, 1.5), woods: -0.6 }
+    case 5:
+      return { ...column, height: column.height - 1.6, pond: Math.max(column.pond ?? 0, 1.5), woods: -0.6 }
+    case 6:
+      return { ...column, sand: 0.9, soil: 0.03, vegetation: 0.02, woods: -0.6 }
+    case 7:
+      return { ...column, vegetation: Math.max(column.vegetation, 0.7), woods: 0.05 }
+    default:
+      return column
+  }
+}
+
 const squash = (meters: number): number => (meters <= SOFT ? meters : SOFT + (meters - SOFT) * 0.4)
 
 function cityPreset(spec: Spec): Preset {
@@ -98,6 +126,7 @@ function cityPreset(spec: Spec): Preset {
       const flat = 1 - smooth(0.3, 0.9, slope)
       const wet = 1 - smooth(0.01, 0.09, Math.min(dr, dc * 2, ds * 2))
       const shore = spec.sea ? 1 - smooth(23, 27, height) : 0
+      const cover = coverAt(city, u, v)
       const column: Column = {
         ...base,
         height,
@@ -111,7 +140,7 @@ function cityPreset(spec: Spec): Preset {
         snow: height > 125 ? 1.5 : 0,
         pond: Math.max(channel * 1.6, brook * 0.5, ditch * 0.4),
       }
-      return column
+      return withCover(column, cover, spec.arid === true)
     },
     springs,
   }

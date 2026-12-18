@@ -59,7 +59,7 @@ export function createGrass(cells: CellData, view: ViewUniforms, paint: PaintMap
   const water = cells.fluid(spot).x
   const moisture = cells.climate(spot).y
   const lushness = smoothstep(0.15, 0.7, life.x)
-  const bare = float(1).sub(smoothstep(0.02, 0.25, ground.z)).mul(float(1).sub(smoothstep(0.02, 0.1, water)))
+  const bare = float(1).sub(smoothstep(0.01, 0.12, ground.z)).mul(float(1).sub(smoothstep(0.02, 0.1, water)))
   const centre = vec2(anchor.x.mul(SPACING), anchor.y.mul(SPACING))
   const distance = vec2(x, z).sub(centre).length()
   const fade = float(1).sub(smoothstep(REACH * 0.55, REACH, distance))

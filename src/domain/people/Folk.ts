@@ -10,13 +10,15 @@ import type { Impact, Land, Point } from '../life/Land'
 import { steer, type Body, type Gait } from '../life/motion'
 import type { Random } from '../world/noise'
 import type { Death, DeathCause } from './death'
+import { dreaded, favoured, type Mark } from './haunts'
 import { hazard } from './mortality'
+import { gift, inherit, practise, seasoned } from './skill'
 import { familyOf, isWoman, personName } from './names'
 import { inheritNature, newNature, type Nature } from './nature'
 
 export type Sex = 'female' | 'male'
 
-export type Job = 'farmer' | 'hunter' | 'fisher' | 'lumberjack' | 'builder' | 'guard' | 'shepherd' | 'child' | 'smith' | 'potter' | 'miller' | 'scout'
+export type Job = 'farmer' | 'hunter' | 'fisher' | 'lumberjack' | 'builder' | 'guard' | 'shepherd' | 'child' | 'smith' | 'potter' | 'miller' | 'scout' | 'healer' | 'trader'
 export type Activity = 'sleep' | 'home' | 'walk' | 'work' | 'hunt' | 'carry' | 'flee' | 'douse' | 'gather' | 'chat' | 'water' | 'shelter' | 'dance'
 export type Load = 'meat' | 'fish' | 'wood' | 'water' | 'grain' | 'timber'
 export type Moment = 'morning' | 'evening'
@@ -53,6 +55,12 @@ export interface Resident extends Body {
   nature?: Nature
   grief?: number
   mood?: 'panic' | 'joy' | 'grief'
+  thirst?: number
+  hunger?: number
+  cold?: number
+  skill?: number
+  raiding?: boolean
+  errand?: { to: number; back: boolean }
 }
 
 export interface FolkReport {
@@ -69,6 +77,15 @@ export interface FolkReport {
   reaped: { town: number; x: number; z: number; person: number }[]
   felled: Point[]
   scouted: (Point & { town: number })[]
+  parched: number[]
+  marks: Mark[]
+  hay: { town: number; amount: number }[]
+  helped: number[]
+  huddled: (Point & { town: number })[]
+  worn: number[]
+  cistern: number[]
+  traded: { from: number; to: number }[]
+  mended: number[]
 }
 
 export interface FolkState {
@@ -85,6 +102,30 @@ const STARVING = 0.15
 const COMPANY = 12
 const DARING = 0.2
 const AUTUMN = 2
+const SUMMER = 1
+const NEIGHBOUR = 25
+const BEDSIDE = 4
+const DEVOUT = 0.5
+const MARKET_REACH = 700
+const MIN_CARAVAN_TOWN = 15
+const STALL = 14
+const BARREL_MIN = 0.1
+const FAMILY_REACH = 70
+const FAMILY_GRIEF = 0.5
+const ELDER = 62
+const LORE_REACH = 12
+const LORE_RATE = 0.0006
+const LORE_LIMIT = 0.3
+const FAR_FROM_HOME = 80
+const HAVEN_REACH = 120
+const REMEDY_LIMIT = 8
+const HERB_GROUNDS = [40, 70, 100, 140]
+const NEEDY = 0.8
+const WELL_OFF = 0.35
+const GENEROUS = 0.3
+const SHARING = 0.05
+const HELPERS: Job[] = ['lumberjack', 'builder', 'potter', 'miller', 'shepherd']
+const MEADOWS = [30, 50, 70, 100]
 const TODDLER = 9
 const GROWN = 14
 export const LIFE_YEAR = YEAR_SECONDS / 4
@@ -97,6 +138,14 @@ const SPEED = 3.2
 const GAME: Animal['kind'][] = ['rabbit', 'deer', 'boar', 'mouflon', 'aurochs']
 const SPARED = 12
 const DESPERATE = 1.5
+const THIRSTY = 0.6
+const PARCHED = 0.92
+const HUNGRY = 0.65
+const CHILLED = 0.7
+const FRESH = 0.3
+const SIP_REACH = 5
+const BANK = 7
+const SUPPER_REACH = 6
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 
@@ -124,9 +173,9 @@ function ring(center: Point, radii: number[], fits: (point: Point) => boolean): 
   return null
 }
 
-const NEEDS: Partial<Record<Job, DiscoveryId[]>> = { scout: ['scouting'], farmer: ['garden', 'fields'], shepherd: ['herding', 'cattle', 'horses'], smith: ['metal'], potter: ['pottery'], miller: ['mill'] }
-const FALLBACK: Partial<Record<Job, Job>> = { scout: 'hunter', farmer: 'hunter', shepherd: 'hunter', smith: 'lumberjack', potter: 'builder', miller: 'fisher' }
-const RIDERS: Job[] = ['hunter', 'guard', 'shepherd', 'scout']
+const NEEDS: Partial<Record<Job, DiscoveryId[]>> = { scout: ['scouting'], farmer: ['garden', 'fields'], shepherd: ['herding', 'cattle', 'horses'], smith: ['metal'], potter: ['pottery'], miller: ['mill'], healer: ['herbs'], trader: ['barter'] }
+const FALLBACK: Partial<Record<Job, Job>> = { scout: 'hunter', farmer: 'hunter', shepherd: 'hunter', smith: 'lumberjack', potter: 'builder', miller: 'fisher', healer: 'farmer', trader: 'farmer' }
+const RIDERS: Job[] = ['hunter', 'guard', 'shepherd', 'scout', 'trader']
 const VOYAGE = 420
 const GALLOP = 1.7
 const PAVED = 1.25
@@ -142,6 +191,7 @@ export class Folk {
   private readonly journeys = new Map<number, { goal: Point; path: Point[] }>()
   private next = 0
   private targets = new Map<number, Point>()
+  private neighbours: readonly Settlement[] = []
   
   constructor(private readonly random: Random) {}
   
@@ -192,8 +242,14 @@ export class Folk {
       person.tx = null
       person.goal = null
       if (person.job === 'child' && person.age >= GROWN) {
-        person.job = TRADES[person.id % TRADES.length]
+        const kin = this.people.filter(other => other.id === person.motherId || other.id === person.fatherId)
+        const village = this.people.filter(other => other.town === person.town && other.job !== 'child')
+        const heir = inherit(kin, village, this.random(), TRADES[person.id % TRADES.length], person.skill ?? 0)
+        person.job = heir.job
+        person.skill = heir.skill
         person.calling = undefined
+      } else if (person.job !== 'child') {
+        person.skill = Math.min(1, (person.skill ?? 0) + years * 0.04 * (0.5 + (person.nature?.diligent ?? 0.5)) * (1 - (person.skill ?? 0)))
       }
       return true
     })
@@ -209,7 +265,12 @@ export class Folk {
   }
   
   private record(person: Resident, cause: DeathCause): Death {
-    return { id: person.id, town: person.town, name: person.name, age: Math.floor(person.age), cause }
+    for (const kin of this.people) {
+      if (kin !== person && (kin.spouse === person.id || kin.motherId === person.id || kin.fatherId === person.id || person.motherId === kin.id || person.fatherId === kin.id)) {
+        kin.grief = Math.max(kin.grief ?? 0, GRIEF * (kin.spouse === person.id ? 1 : FAMILY_GRIEF))
+      }
+    }
+    return { id: person.id, town: person.town, name: person.name, age: Math.floor(person.age), cause, x: person.x, z: person.z }
   }
   
   startle(point: Point, radius: number): void {
@@ -232,7 +293,7 @@ export class Folk {
   }
   
   advance(seconds: number, land: Land, towns: readonly Settlement[], animals: readonly Animal[], night: boolean, moment?: Moment, rate = 1): FolkReport {
-    const report: FolkReport = { died: [], caught: [], fed: [], lost: [], food: [], wood: [], built: [], doused: [], fell: [], departed: [], reaped: [], felled: [], scouted: [] }
+    const report: FolkReport = { died: [], caught: [], fed: [], lost: [], food: [], wood: [], built: [], doused: [], fell: [], departed: [], reaped: [], felled: [], scouted: [], parched: [], marks: [], hay: [], helped: [], huddled: [], worn: [], mended: [], cistern: [], traded: [] }
     this.age(seconds * rate, towns, report)
     this.settle(towns, report)
     const predators = animals.filter(animal => SPECIES[animal.kind].dangerous)
@@ -241,17 +302,21 @@ export class Folk {
     const game = animals.filter(animal => GAME.includes(animal.kind))
     const plenty = game.filter(animal => counts.get(animal.kind)! >= SPARED)
     this.targets = new Map(towns.map(town => [town.id, { x: town.x, z: town.z }]))
+    this.neighbours = towns
     for (const town of towns) {
       const citizens = this.people.filter(person => person.town === town.id)
       const blaze = town.houses.find(house => (house.fire ?? 0) > 0) ?? ring(town, [0, 20, 40, 60, 80], point => land.sample(point.x, point.z).fire > 0.2)
       const spring = blaze ? ring(town, WATER_REACH, point => land.sample(point.x, point.z).water > 0.2) : null
       const guards = citizens.filter(person => person.job === 'guard')
+      const sip = this.sip(town, land)
+      const barrel = sip === null && (town.cistern ?? 0) > town.people * BARREL_MIN ? wellOf(town) : null
+      let dry = 0
       for (const person of citizens) {
         if (person.aboard) {
           this.sail(person, seconds, night)
           continue
         }
-        const alarmed = (town.alarm ?? 0) > town.age || town.houses.some(house => (house.fire ?? 0) > 0)
+        const alarmed = ((town.alarm ?? 0) > town.age && (town.faith ?? 0) < DEVOUT) || town.houses.some(house => (house.fire ?? 0) > 0)
         person.mood = alarmed ? 'panic' : (town.cheer ?? 0) > town.age || (town.feast ?? 0) > town.age ? 'joy' : (person.grief ?? 0) > 0 ? 'grief' : undefined
         if (this.flee(person, land, predators)) {
           continue
@@ -266,12 +331,19 @@ export class Folk {
         }
         const spent = (person.fatigue ?? 0) >= 1 || (person.state === 'home' && (person.fatigue ?? 0) > 0.3) || (person.state === 'sleep' && !night && (person.fatigue ?? 0) > 0.3)
         this.tire(person, seconds)
+        this.feel(person, town, land, seconds, sip !== null || barrel !== null)
+        if ((person.thirst ?? 0) > PARCHED) {
+          dry++
+        }
+        if (this.quench(person, sip ?? barrel, night, land, barrel !== null && sip === null ? () => report.cistern.push(town.id) : undefined) || this.eat(person, town, night) || this.warm(person, town, report)) {
+          continue
+        }
         if ((night || spent) && person.job !== 'guard' && !person.carrying) {
           this.rest(person)
           continue
         }
         if (person.job !== 'guard' && !person.carrying && this.foul(person, land)) {
-          this.shelter(person)
+          this.shelter(person, town, report)
           continue
         }
         if (this.revel(person, town) || this.chat(person, seconds) || this.tag(person, citizens) || this.fetch(person, town, land, moment) || this.assemble(person, town, moment)) {
@@ -279,19 +351,114 @@ export class Folk {
         }
         this.work(person, seconds, land, town, town.food < town.people * DESPERATE ? game : plenty, predators, night, report)
       }
+      if (dry * 3 >= citizens.length && citizens.length > 0) {
+        report.parched.push(town.id)
+      }
+      this.lend(citizens, seconds, report)
       this.attacked(citizens, guards, predators, seconds * rate, report)
       this.infect(citizens, animals, (knows(town, 'herbs') ? 2 : 1) + (knows(town, 'healer') ? 1 : 0), seconds, report)
     }
     report.food.forEach(item => (item.amount *= item.reaped ? 1 : rate))
     report.wood.forEach(item => (item.amount *= rate))
     this.gallop()
+    this.weaken()
     this.stride(towns)
     this.mingle(towns)
     this.navigate(land, towns)
+    report.died.forEach(death => report.marks.push({ town: death.town, x: death.x ?? 0, z: death.z ?? 0, source: death.cause }))
     if (report.lost.length > 0) {
       this.people = this.people.filter(person => report.lost.every(gone => gone.id !== person.id))
     }
     return report
+  }
+  
+  private sip(town: Settlement, land: Land): Point | null {
+    if (knows(town, 'well')) {
+      return wellOf(town)
+    }
+    return ring(town, WATER_REACH, point => {
+      const spot = land.sample(point.x, point.z)
+      return spot.water > FRESH && (spot.foul ?? 0) < FRESH && (spot.salt ?? 0) < FRESH
+    })
+  }
+  
+  private feel(person: Resident, town: Settlement, land: Land, seconds: number, watered: boolean): void {
+    const here = land.sample(person.x, person.z)
+    const heat = Math.min(1.5, Math.max(0, (here.temperature - 18) / 20))
+    const resting = person.state === 'sleep'
+    const toil = person.state === 'work' || person.state === 'hunt' || person.state === 'douse' ? 1.5 : 1
+    person.thirst = Math.min(1, (person.thirst ?? 0) + seconds * 0.0035 * (1 + heat * 1.5) * toil * (resting ? 0.3 : 1))
+    person.hunger = Math.min(1, (person.hunger ?? 0) + seconds * 0.0028 * toil * (resting ? 0.4 : 1) * (town.food < town.people ? 1.8 : 1))
+    const exposed = person.state !== 'sleep' && person.state !== 'home' && person.state !== 'shelter' && distance(person, { x: person.hx, z: person.hz }) > SUPPER_REACH
+    const frost = Math.max(0, 3 - here.temperature) / 12
+    person.cold = Math.max(0, Math.min(1, (person.cold ?? 0) + seconds * (exposed ? 0.012 * frost * (town.chill ? 1.6 : 1) : -0.03)))
+    if (!watered && (person.thirst ?? 0) >= 1 && person.ill <= 0 && this.random() < seconds * 0.01) {
+      person.ill = 30
+    }
+  }
+  
+  private atWater(person: Resident, land: Land): boolean {
+    return [0, 1, 2, 3].some(i => {
+      const angle = (i * Math.PI) / 2
+      const spot = land.sample(person.x + Math.cos(angle) * BANK, person.z + Math.sin(angle) * BANK)
+      return spot.water > FRESH && (spot.foul ?? 0) < FRESH && (spot.salt ?? 0) < FRESH
+    })
+  }
+  
+  private quench(person: Resident, source: Point | null, night: boolean, land: Land, drawn?: () => void): boolean {
+    const thirst = person.thirst ?? 0
+    if (thirst < THIRSTY || !source || person.state === 'dance' || (night && person.job !== 'guard' && thirst < PARCHED) || (person.carrying && person.carrying !== 'water')) {
+      return false
+    }
+    person.quarry = null
+    person.state = 'water'
+    if (distance(person, source) < SIP_REACH || this.atWater(person, land)) {
+      drawn?.()
+      person.thirst = 0
+      person.carrying = null
+      person.state = 'walk'
+      person.quiet = 20
+      stop(person)
+      return true
+    }
+    go(person, source, SPEED)
+    return true
+  }
+  
+  private eat(person: Resident, town: Settlement, night: boolean): boolean {
+    const hunger = person.hunger ?? 0
+    if (hunger < HUNGRY || town.food <= 0 || (night && person.job !== 'guard' && hunger < PARCHED) || person.carrying) {
+      return false
+    }
+    const home = { x: person.hx, z: person.hz }
+    person.quarry = null
+    if (distance(person, home) < SUPPER_REACH) {
+      person.hunger = Math.max(0, hunger - 0.8)
+      person.state = 'home'
+      person.quiet = 20
+      stop(person)
+      return true
+    }
+    person.state = 'home'
+    go(person, home, SPEED)
+    return true
+  }
+  
+  private warm(person: Resident, town: Settlement, report: FolkReport): boolean {
+    if ((person.cold ?? 0) < CHILLED || person.job === 'guard' || person.carrying) {
+      return false
+    }
+    this.shelter(person, town, report)
+    return true
+  }
+  
+  private weaken(): void {
+    for (const person of this.people) {
+      const weak = Math.max(person.thirst ?? 0, person.hunger ?? 0, person.cold ?? 0)
+      if (weak > PARCHED && person.pace > 0) {
+        person.pace *= 0.7
+      }
+    }
   }
   
   private stride(towns: readonly Settlement[]): void {
@@ -486,7 +653,11 @@ export class Folk {
       }
       person.age += seconds / LIFE_YEAR
       if (person.job === 'child' && person.age >= GROWN) {
-        person.job = TRADES[person.id % TRADES.length]
+        const kin = this.people.filter(other => other.id === person.motherId || other.id === person.fatherId)
+        const village = this.people.filter(other => other.town === person.town && other.job !== 'child')
+        const heir = inherit(kin, village, this.random(), TRADES[person.id % TRADES.length], person.skill ?? 0)
+        person.job = heir.job
+        person.skill = heir.skill
       }
       const town = homes.get(person.town)
       if (!town || sizes.get(person.town)! <= CRADLE) {
@@ -494,16 +665,41 @@ export class Folk {
       }
       const starved = town.food < town.people * 2
       const frozen = (town.chill ?? 0) > 0
-      const frailty = (person.ill > 0 ? 3 : 1) * (starved ? 2 : 1) * (frozen ? 1.5 : 1) * (knows(town, 'healer') ? 0.7 : 1) * (knows(town, 'herbs') ? 0.85 : 1)
+      const dry = (person.thirst ?? 0) > PARCHED
+      const famished = (person.hunger ?? 0) > PARCHED
+      const frailty = (person.ill > 0 ? 3 : 1) * (starved ? 2 : 1) * (frozen ? 1.5 : 1) * (dry ? 120 : 1) * (famished ? 12 : 1) * (knows(town, 'healer') ? 0.7 : 1) * (knows(town, 'herbs') ? 0.85 : 1)
       if (this.random() > (hazard(person.age) * frailty * seconds) / LIFE_YEAR) {
         return true
       }
-      const cause: DeathCause = person.ill > 0 || person.age < 5 ? 'болезнь' : starved ? 'голод' : frozen ? 'холод' : person.age >= 55 ? 'старость' : 'несчастный случай'
+      const cause: DeathCause = dry ? 'жажда' : person.ill > 0 || person.age < 5 ? 'болезнь' : starved || famished ? 'голод' : frozen ? 'холод' : person.age >= 55 ? 'старость' : 'несчастный случай'
       sizes.set(person.town, sizes.get(person.town)! - 1)
       report.departed.push(person.town)
       report.died.push(this.record(person, cause))
       return false
     })
+  }
+  
+  private lend(citizens: Resident[], seconds: number, report: FolkReport): void {
+    const needy = citizens.filter(person => person.state !== 'sleep' && ((person.hunger ?? 0) > NEEDY || (person.cold ?? 0) > NEEDY))
+    for (const person of needy) {
+      if (this.random() > seconds * SHARING) {
+        continue
+      }
+      const friend = citizens.find(other => other !== person && other.state !== 'sleep' && other.job !== 'child' && (other.nature?.social ?? 0.5) > GENEROUS && (other.hunger ?? 0) < WELL_OFF && (other.cold ?? 0) < WELL_OFF && distance(other, person) < NEIGHBOUR)
+      if (!friend) {
+        continue
+      }
+      const hungry = (person.hunger ?? 0) >= (person.cold ?? 0)
+      if (hungry) {
+        person.hunger = Math.max(0, (person.hunger ?? 0) - 0.4)
+        friend.hunger = Math.min(1, (friend.hunger ?? 0) + 0.15)
+      } else {
+        person.cold = Math.max(0, (person.cold ?? 0) - 0.4)
+      }
+      person.quiet = 8
+      friend.quiet = 8
+      report.helped.push(person.town)
+    }
   }
   
   private infect(citizens: Resident[], animals: readonly Animal[], healing: number, seconds: number, report: FolkReport): void {
@@ -553,6 +749,7 @@ export class Folk {
       })
       this.appoint(citizens, town)
       this.wed(citizens)
+      this.adopt(citizens)
       kept.push(...citizens)
     }
     this.people = kept
@@ -583,7 +780,43 @@ export class Folk {
     }
   }
   
+  private adopt(citizens: Resident[]): void {
+    const grown = citizens.filter(person => person.job !== 'child')
+    for (const child of citizens.filter(person => person.job === 'child')) {
+      if (grown.some(adult => adult.house === child.house)) {
+        continue
+      }
+      const kin = grown.find(adult => adult.id === child.motherId || adult.id === child.fatherId) ?? grown.find(adult => adult.motherId !== undefined && (adult.motherId === child.motherId || adult.fatherId === child.fatherId))
+      const host = kin ?? [...grown].sort((a, b) => distance(a, child) - distance(b, child))[0]
+      if (!host) {
+        continue
+      }
+      child.house = host.house
+      child.hx = host.hx
+      child.hz = host.hz
+      child.grief = child.grief ?? GRIEF
+    }
+  }
+  
   private appoint(citizens: Resident[], town: Settlement): void {
+    if (knows(town, 'barter') && town.people >= MIN_CARAVAN_TOWN && this.partner(town) && !citizens.some(person => person.job === 'trader')) {
+      const merchant = citizens.filter(person => person.job !== 'child' && person.job !== 'guard' && person.job !== 'scout' && person.job !== 'healer').sort((a, b) => (b.nature?.social ?? 0) - (a.nature?.social ?? 0))[0]
+      if (merchant) {
+        merchant.job = 'trader'
+        merchant.calling = 'trader'
+        merchant.mounted = knows(town, 'riding') || knows(town, 'horses')
+        merchant.timer = 0
+        merchant.tx = null
+      }
+    }
+    if (knows(town, 'herbs') && town.people >= 12 && !citizens.some(person => person.job === 'healer')) {
+      const mender = citizens.filter(person => person.job !== 'child' && person.job !== 'guard' && person.job !== 'scout').sort((a, b) => (b.nature?.diligent ?? 0) + (b.nature?.social ?? 0) - (a.nature?.diligent ?? 0) - (a.nature?.social ?? 0))[0]
+      if (mender) {
+        mender.job = 'healer'
+        mender.calling = 'healer'
+        mender.tx = null
+      }
+    }
     if (!knows(town, 'scouting') || citizens.some(person => person.job === 'scout')) {
       return
     }
@@ -644,7 +877,8 @@ export class Folk {
     if (born && this.random() < CHILDBED * (knows(town, 'healer') ? 0.35 : 1) && (village?.length ?? 0) > CRADLE) {
       mother.age = -1
     }
-    return { nature, sex, motherId: born ? mother.id : undefined, fatherId: born ? father.id : undefined, parents: born ? [mother.name, father.name] : undefined, id: this.next++, town: town.id, name, age, job, state: 'home', house, hx: home.x, hz: home.z, tx: null, tz: null, carrying: null, quarry: null, timer: 0, ill: 0, x, z, heading, course: heading, speed: 0, pace: 0, stride: 0 }
+    const skill = job === 'child' ? 0 : seasoned(age, this.random())
+    return { nature, skill, sex, motherId: born ? mother.id : undefined, fatherId: born ? father.id : undefined, parents: born ? [mother.name, father.name] : undefined, id: this.next++, town: town.id, name, age, job, state: 'home', house, hx: home.x, hz: home.z, tx: null, tz: null, carrying: null, quarry: null, timer: 0, ill: 0, x, z, heading, course: heading, speed: 0, pace: 0, stride: 0 }
   }
   
   private flee(person: Resident, land: Land, predators: Animal[]): boolean {
@@ -717,12 +951,22 @@ export class Folk {
     return (land.rain ?? 0) > 0.6 || land.sample(person.hx, person.hz).temperature < FROST
   }
   
-  private shelter(person: Resident): void {
+  private shelter(person: Resident, town: Settlement, report: FolkReport): void {
     person.quarry = null
     person.state = 'shelter'
     const home = { x: person.hx, z: person.hz }
     if (distance(person, home) < 4) {
       stop(person)
+      return
+    }
+    if (distance(person, home) > FAR_FROM_HOME) {
+      const haven = (town.shelters ?? []).filter(site => distance(person, site) < HAVEN_REACH).sort((a, b) => distance(person, a) - distance(person, b))[0]
+      if (haven && distance(person, haven) > 5) {
+        go(person, haven, 4.5)
+        return
+      }
+      stop(person)
+      report.huddled.push({ town: town.id, x: person.x, z: person.z })
       return
     }
     go(person, home, 4.5)
@@ -741,6 +985,10 @@ export class Folk {
   }
   
   private work(person: Resident, seconds: number, land: Land, town: Settlement, game: Animal[], predators: Animal[], night: boolean, report: FolkReport): void {
+    if (person.job === 'trader') {
+      this.haul(person, seconds, town, report)
+      return
+    }
     if (person.carrying === 'meat' || person.carrying === 'fish' || person.carrying === 'wood' || person.carrying === 'grain') {
       this.deliver(person, town, report)
       return
@@ -752,14 +1000,22 @@ export class Folk {
       this.assault(person, town.raid.target)
       return
     }
+    if (person.age >= ELDER && person.job !== 'child' && person.job !== 'guard' && person.job !== 'healer') {
+      this.counsel(person, seconds, town)
+      return
+    }
     switch (person.job) {
       case 'scout':
         this.roam(person, seconds, land, town, report)
+        return
+      case 'healer':
+        this.tend(person, seconds, land, town)
         return
       case 'hunter':
         this.hunt(person, seconds, town, game, report)
         return
       case 'guard': {
+        person.raiding = false
         const intruder = predators.find(animal => distance(animal, town) < 120)
         const angle = person.id + (night ? 0.2 : 0.6) * Math.floor(person.stride / 25)
         const post = intruder ?? { x: town.x + Math.cos(angle) * 40, z: town.z + Math.sin(angle) * 40 }
@@ -769,12 +1025,112 @@ export class Folk {
       }
       case 'child': {
         const angle = person.id * 2.4 + Math.floor(person.stride / 14) * 2.1
+        const parent = this.people.find(other => other.id === person.motherId && other.state !== 'sleep' && distance(other, { x: person.hx, z: person.hz }) < FAMILY_REACH)
+        const base = parent ?? { x: person.hx, z: person.hz }
         person.state = 'walk'
-        go(person, { x: person.hx + Math.cos(angle) * 9, z: person.hz + Math.sin(angle) * 9 }, 2.2)
+        go(person, { x: base.x + Math.cos(angle) * (parent ? 4 : 9), z: base.z + Math.sin(angle) * (parent ? 4 : 9) }, parent ? 2.8 : 2.2)
         return
       }
       default:
         this.labour(person, seconds, land, town, report)
+    }
+  }
+  
+  private counsel(person: Resident, seconds: number, town: Settlement): void {
+    const well = wellOf(town)
+    const seat = { x: well.x + Math.cos(person.id * 2.1) * 4, z: well.z + Math.sin(person.id * 2.1) * 4 }
+    person.state = 'gather'
+    if (distance(person, seat) > 2) {
+      go(person, seat, SPEED * 0.7)
+    } else {
+      stop(person)
+    }
+    for (const kid of this.people) {
+      if (kid.town === town.id && kid.job === 'child' && distance(kid, person) < LORE_REACH) {
+        kid.skill = Math.min(LORE_LIMIT, (kid.skill ?? 0) + seconds * LORE_RATE * (0.5 + (person.skill ?? 0.3)))
+      }
+    }
+  }
+  
+  private partner(town: Settlement): Settlement | undefined {
+    return this.neighbours
+      .filter(other => other.id !== town.id && other.houses.length > 0 && Math.hypot(other.x - town.x, other.z - town.z) < MARKET_REACH && (town.ties?.[other.id] ?? 0) > -0.3)
+      .sort((a, b) => Math.hypot(a.x - town.x, a.z - town.z) - Math.hypot(b.x - town.x, b.z - town.z))[0]
+  }
+  
+  private haul(person: Resident, seconds: number, town: Settlement, report: FolkReport): void {
+    const home = { x: person.hx, z: person.hz }
+    if (!person.errand) {
+      const buyer = this.partner(town)
+      person.timer -= seconds
+      if (!buyer || person.timer > 0) {
+        person.state = 'home'
+        stop(person)
+        return
+      }
+      person.errand = { to: buyer.id, back: false }
+      person.carrying = 'grain'
+    }
+    const target = person.errand.back ? home : this.targets.get(person.errand.to)
+    if (!target) {
+      person.errand = undefined
+      person.carrying = null
+      return
+    }
+    person.state = 'carry'
+    go(person, target, SPEED)
+    if (distance(person, target) > (person.errand.back ? 8 : STALL)) {
+      return
+    }
+    if (!person.errand.back) {
+      report.traded.push({ from: town.id, to: person.errand.to })
+      person.errand.back = true
+      person.carrying = null
+      return
+    }
+    person.errand = undefined
+    person.timer = 45
+  }
+  
+  private tend(person: Resident, seconds: number, land: Land, town: Settlement): void {
+    const patient = this.people.filter(other => other.town === town.id && other.ill > 0 && other !== person).sort((a, b) => distance(person, a) - distance(person, b))[0]
+    if (patient) {
+      person.state = 'work'
+      if (distance(person, patient) > BEDSIDE) {
+        go(person, patient, SPEED * 1.2)
+        return
+      }
+      stop(person)
+      const remedy = (town.remedies ?? 0) >= seconds * 0.05
+      patient.ill = Math.max(0, patient.ill - seconds * (remedy ? 4 : 1.5))
+      if (remedy) {
+        town.remedies = (town.remedies ?? 0) - seconds * 0.05
+      }
+      practise(person, [])
+      return
+    }
+    if (person.tx === null || person.tz === null) {
+      const grove = ring(town, HERB_GROUNDS, point => land.sample(point.x, point.z).water < 0.2 && land.sample(point.x, point.z).grass > 0.3 && !dreaded(town.haunts, point, person.nature))
+      if (!grove) {
+        person.state = 'home'
+        stop(person)
+        return
+      }
+      person.tx = grove.x
+      person.tz = grove.z
+      person.timer = 12
+    }
+    person.state = 'gather'
+    if (distance(person, { x: person.tx, z: person.tz }) > 5) {
+      go(person, { x: person.tx, z: person.tz }, SPEED)
+      return
+    }
+    stop(person)
+    person.timer -= seconds
+    if (person.timer <= 0) {
+      town.remedies = Math.min(REMEDY_LIMIT, (town.remedies ?? 0) + 1 + (person.skill ?? 0))
+      practise(person, [])
+      person.tx = null
     }
   }
   
@@ -784,6 +1140,7 @@ export class Folk {
       return
     }
     person.state = 'work'
+    person.raiding = true
     go(person, { x: enemy.x + ((person.id % 5) - 2) * 6, z: enemy.z + ((person.id % 3) - 1) * 8 }, 5)
   }
   
@@ -793,7 +1150,7 @@ export class Folk {
       const reach = 150 + this.random() * (VOYAGE - 150)
       const x = Math.max(24, Math.min(land.plotMeters - 24, town.x + Math.cos(angle) * reach))
       const z = Math.max(24, Math.min(land.plotMeters - 24, town.z + Math.sin(angle) * reach))
-      if (land.sample(x, z).water > 1 || land.sample(x, z).lava > 0) {
+      if (land.sample(x, z).water > 1 || land.sample(x, z).lava > 0 || dreaded(town.haunts, { x, z }, person.nature)) {
         return
       }
       person.tx = x
@@ -818,13 +1175,14 @@ export class Folk {
       go(person, home, SPEED)
       return
     }
+    const mastery = gift(person) * (0.7 + 0.3 * (town.tools ?? 1))
     if (person.carrying === 'wood') {
-      report.wood.push({ town: town.id, amount: 2 })
+      report.wood.push({ town: town.id, amount: 2 * mastery })
     } else if (person.carrying === 'grain') {
-      report.food.push({ town: town.id, amount: person.sheaf ?? 0, reaped: true })
+      report.food.push({ town: town.id, amount: (person.sheaf ?? 0) * mastery, reaped: true })
       person.sheaf = 0
     } else {
-      report.food.push({ town: town.id, amount: person.carrying === 'meat' ? 12 : knows(town, 'nets') ? 7 : 4 })
+      report.food.push({ town: town.id, amount: (person.carrying === 'meat' ? 12 : knows(town, 'nets') ? 7 : 4) * mastery })
     }
     person.carrying = null
     person.tx = null
@@ -835,13 +1193,14 @@ export class Folk {
     const current = game.find(animal => animal.id === person.quarry)
     const shared = this.people.find(mate => mate.town === town.id && mate.job === 'hunter' && mate.quarry !== null)?.quarry
     const quarry = needed
-      ? current ?? game.find(animal => animal.id === shared) ?? game.filter(animal => distance(animal, town) < 260).sort((a, b) => distance(person, a) - distance(person, b))[0]
+      ? current ?? game.find(animal => animal.id === shared) ?? game.filter(animal => distance(animal, town) < 260 && !dreaded(town.haunts, animal, person.nature)).sort((a, b) => distance(person, a) - distance(person, b))[0]
       : undefined
     if (!quarry) {
       person.quarry = null
       person.state = 'walk'
       const angle = person.id + Math.floor(person.stride / 30)
-      go(person, { x: town.x + Math.cos(angle) * 50, z: town.z + Math.sin(angle) * 50 }, 2)
+      const ground = favoured(town.haunts, 'hunt', person.id)
+      go(person, ground ? { x: ground.x + Math.cos(angle) * 12, z: ground.z + Math.sin(angle) * 12 } : { x: town.x + Math.cos(angle) * 50, z: town.z + Math.sin(angle) * 50 }, 2)
       return
     }
     person.quarry = quarry.id
@@ -850,8 +1209,10 @@ export class Folk {
     go(person, quarry, distance(person, quarry) > 30 ? 5 : 3)
     if (distance(person, quarry) < 22 && person.timer <= 0) {
       person.timer = 2
-      if (this.random() < 0.5 && !report.caught.includes(quarry.id)) {
+      if (this.random() < 0.4 + (person.skill ?? 0) * 0.3 && !report.caught.includes(quarry.id)) {
+        practise(person, this.people)
         report.caught.push(quarry.id)
+        report.marks.push({ town: town.id, x: quarry.x, z: quarry.z, source: 'hunt' })
         person.carrying = 'meat'
         person.quarry = null
       }
@@ -883,7 +1244,9 @@ export class Folk {
   }
   
   private labour(person: Resident, seconds: number, land: Land, town: Settlement, report: FolkReport): void {
-    const ripe = person.job === 'farmer' && land.season === AUTUMN ? town.fields.filter(field => (field.crop ?? 0) > 0) : []
+    const harvesting = land.season === AUTUMN && (person.job === 'farmer' || (HELPERS.includes(person.job) && person.id % 2 === 0))
+    const mowing = land.season === SUMMER && (person.job === 'farmer' || person.job === 'shepherd') && person.id % 2 === 1
+    const ripe = harvesting ? town.fields.filter(field => (field.crop ?? 0) > 0) : []
     if (ripe.length > 0 && (person.tx === null || !ripe.some(field => Math.hypot(field.x - person.tx!, field.z - person.tz!) < 8))) {
       const field = ripe[person.id % ripe.length]
       person.tx = field.x
@@ -891,7 +1254,7 @@ export class Folk {
       person.timer = 5
     }
     if (person.tx === null || person.tz === null) {
-      const site = this.site(person, land, town)
+      const site = mowing ? this.meadow(person, land, town) ?? this.site(person, land, town) : this.site(person, land, town)
       person.tx = site.x
       person.tz = site.z
       person.timer = 8 + this.random() * 10
@@ -938,16 +1301,33 @@ export class Folk {
     }
     person.tx = null
     person.stocked = false
+    practise(person, this.people)
+    report.worn.push(town.id)
+    if (person.job === 'smith') {
+      report.mended.push(town.id)
+    }
     if (person.job === 'fisher') {
       person.carrying = 'fish'
+      report.marks.push({ town: town.id, x: site.x, z: site.z, source: 'fish' })
     }
     if (person.job === 'lumberjack') {
       person.carrying = 'wood'
       report.felled.push(site)
+      report.marks.push({ town: town.id, x: site.x, z: site.z, source: 'wood' })
     }
-    if (person.job === 'farmer' && land.season === AUTUMN) {
+    if (mowing) {
+      report.hay.push({ town: town.id, amount: 1.5 * gift(person) })
+    }
+    if (harvesting && ripe.length > 0) {
       report.reaped.push({ town: town.id, x: site.x, z: site.z, person: person.id })
     }
+  }
+  
+  private meadow(person: Resident, land: Land, town: Settlement): Point | null {
+    return ring(town, MEADOWS, point => {
+      const spot = land.sample(point.x, point.z)
+      return spot.grass > 0.5 && spot.water < 0.1 && spot.trees < 0.2 && !dreaded(town.haunts, point, person.nature)
+    })
   }
   
   private site(person: Resident, land: Land, town: Settlement): Point {
@@ -955,9 +1335,11 @@ export class Folk {
     const pick = <T>(items: T[]): T | undefined => items[person.id % Math.max(1, items.length)]
     switch (person.job) {
       case 'fisher':
-        return pick(town.boats) ?? ring(town, WATER_REACH, point => land.sample(point.x, point.z).water > 0.3) ?? spread(town, 60)
-      case 'lumberjack':
-        return ring(town, [40, 60, 80, 110, 150], point => land.sample(point.x, point.z).trees > 0.2 && land.sample(point.x, point.z).water < 0.2) ?? spread(town, 100)
+        return pick(town.boats) ?? ring(town, WATER_REACH, point => land.sample(point.x, point.z).water > 0.3 && !dreaded(town.haunts, point, person.nature)) ?? spread(town, 60)
+      case 'lumberjack': {
+        const grove = favoured(town.haunts, 'wood', person.id)
+        return (grove && this.random() < 0.6 ? spread(grove, 24) : null) ?? ring(town, [40, 60, 80, 110, 150], point => land.sample(point.x, point.z).trees > 0.2 && land.sample(point.x, point.z).water < 0.2 && !dreaded(town.haunts, point, person.nature)) ?? spread(town, 100)
+      }
       case 'builder':
         return spread(town.houses.find(house => house.built < 1) ?? pick(town.houses) ?? town, 7)
       case 'shepherd':

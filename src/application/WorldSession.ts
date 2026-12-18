@@ -91,7 +91,7 @@ const BUSY_SKIES = 3
 const MORNING = 20
 const MOST_YEARS = 120
 const IMPORTANT: Topic[] = ['founded', 'migration', 'abandoned']
-const HUMDRUM = /праздник урожая|пробуют новое/
+const HUMDRUM = /праздник урожая|пробуют новое|Проводы зимы|осенний забой|засолили и завялили|Праздник воды|Выгон стад|первого снопа|Лесной праздник|Ярмарка/
 const MOMENTOUS = /набег|большой город|великий город|поветрие|Мор в|Раскол/
 const LIFE_STEP = 1
 const STORM_GRID = 12
@@ -197,6 +197,7 @@ export class WorldSession {
   currentSpeed = (): number => this.speed
   elapsed = (): number => this.time.elapsed
   inChronicle = (): boolean => this.pace()?.step != null
+  visualSeason = (): number => (this.inChronicle() && this.pace()?.id === 'year' ? 1 : calendarInfo(this.time).seasonIndex)
   day = (): DayInfo => (this.dayCycle && !this.inChronicle() ? dayInfo(this.dayClock) : { phase: 0.25, light: 1 })
   private pace = () => PACES.find(pace => Math.abs(flowOf(pace.id) - this.speed) < 0.000001)
   mist = (): number => (this.inChronicle() || !this.dayCycle ? 0 : fogLevel(dayInfo(this.dayClock).phase, this.misty))
@@ -862,6 +863,9 @@ export class WorldSession {
   private note(text: string, topic: Topic, point?: PlotPoint, because?: string, saga?: string): void {
     const { year, season } = calendarInfo(this.time)
     this.chronicle.add({ year, season, text, topic, point, because, saga })
+    if (point) {
+      this.life.omen(topic, point)
+    }
     if (this.vigil && this.inChronicle() && (IMPORTANT.includes(topic) || MOMENTOUS.test(text))) {
       this.alert = { text, point }
       this.journey = null

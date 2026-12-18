@@ -38,6 +38,7 @@ export async function createEnvironment(scene: THREE.Scene, scale: number) {
   const noon = new THREE.Color(0xfff2de)
   const haze = new THREE.Color(0xaebdcc)
   const night = new THREE.Color(0x0b1020)
+  const stormy = new THREE.Color(0x59616b)
   const dayAmbient = new THREE.Color(0xbfd4ff)
   const nightAmbient = new THREE.Color(0x3b4f8c)
   const update = (state: SkyState) => {
@@ -49,16 +50,16 @@ export async function createEnvironment(scene: THREE.Scene, scale: number) {
     sun.position.set(Math.cos(sunAngle) * 950, 130 + height * 520, Math.sin(sunAngle) * 650).multiplyScalar(scale)
     sun.color.copy(warm).lerp(noon, Math.min(1, daylight * 1.6))
     const dark = Math.min(1, Math.max(0, 1 - daylight * 2.2))
-    sun.intensity = daylight * 4 * (1 - cloud * 0.65) + 0.3 * (1 - dark) + flash * 5
+    sun.intensity = daylight * 4 * (1 - cloud * 0.8) + 0.3 * (1 - dark) + flash * 5
     moon.position.set(-sun.position.x, 400 * scale, -sun.position.z)
     moon.intensity = dark * 1.0 * (1 - cloud * 0.5)
     ambient.color.copy(dayAmbient).lerp(nightAmbient, dark)
     ambient.intensity = (0.3 + daylight * 0.1 + cloud * 0.2) * (1 - dark * 0.45) + flash * 2
-    const brightness = 0.1 + daylight * (0.8 - cloud * 0.4) + flash
+    const brightness = 0.1 + daylight * (0.8 - cloud * 0.5) + flash
     scene.backgroundIntensity = brightness
     scene.environmentIntensity = brightness * 0.55 + 0.05
     scene.backgroundBlurriness = Math.min(0.5, cloud * 0.35 + mist * 0.4)
-    fog.color.copy(haze).lerp(night, 1 - Math.max(0.08, daylight * (1 - cloud * 0.3)))
+    fog.color.copy(haze).lerp(stormy, cloud * 0.55).lerp(night, 1 - Math.max(0.08, daylight * (1 - cloud * 0.3)))
     const thickness = Math.min(1, mist)
     fog.near = (2200 - thickness * 1600) * scale
     fog.far = (6000 - thickness * 3600) * scale

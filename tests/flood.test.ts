@@ -72,3 +72,57 @@ describe('herd spacing', () => {
     expect(ecosystem.animals().filter(animal => animal.kind === 'rabbit' && animal.mother !== null)).toHaveLength(0)
   })
 })
+
+describe('flooded fields', () => {
+  const swamp = land((x, z) => (z > 480 ? { ...meadow, water: 0.3 } : meadow))
+  const farm = (): Settlement => ({ ...town([house(500, 300)]), levee: true, fields: [{ x: 500, z: 500, soil: 0.5, crop: 0.5 }, { x: 520, z: 520, soil: 0.5, crop: 0.5 }] })
+  const run = (value: Settlement, season: number, flooded: boolean) => {
+    const people = new Civilization(createRandom(1))
+    people.restore({ towns: [value], created: 1 })
+    const ground = { ...(flooded ? swamp : land()), season }
+    for (let i = 0; i < 40; i++) {
+      people.advance(0.5, ground)
+    }
+    return people.settlements()[0]
+  }
+  const mean = (value: Settlement, key: 'crop' | 'soil') => value.fields.slice(0, 2).reduce((sum, field) => sum + (field[key] ?? 0), 0) / 2
+  
+  it('kills crop in summer and says so', () => {
+    const wet = run(farm(), 1, true)
+    expect(mean(wet, 'crop')).toBeLessThan(mean(run(farm(), 1, false), 'crop'))
+    expect(wet.log.some(line => line.includes('посевы гибнут'))).toBe(true)
+  })
+  it('only silts the fields in spring', () => {
+    const wet = run(farm(), 0, true)
+    expect(mean(wet, 'crop')).toBeGreaterThanOrEqual(mean(run(farm(), 0, false), 'crop'))
+    expect(mean(wet, 'soil')).toBeGreaterThan(mean(run(farm(), 0, false), 'soil'))
+    expect(wet.log.some(line => line.includes('останется ил'))).toBe(true)
+  })
+})
+
+describe('water disputes', () => {
+  const slope = land((x, z) => ({ ...meadow, height: 100 - x * 0.05, water: Math.hypot(x - 540, z - 500) < 15 ? 0.5 : 0 }))
+  const pair = (upperCanal: boolean, lowerThirst: boolean): Settlement[] => [
+    { ...town([house(300, 500)]), id: 1, name: 'Верхняя', x: 300, z: 500, levee: true, canals: upperCanal ? [{ from: { x: 300, z: 520 }, to: { x: 320, z: 520 } } as never] : [] },
+    { ...town([house(500, 500)]), id: 2, name: 'Нижняя', x: 500, z: 500, levee: true, parched: lowerThirst ? 5 : 0 },
+  ]
+  const run = (towns: Settlement[]) => {
+    const people = new Civilization(createRandom(1))
+    people.restore({ towns, created: 3 })
+    for (let i = 0; i < 80; i++) {
+      people.advance(0.5, slope)
+    }
+    return people.settlements()
+  }
+  
+  it('sours the neighbours when the upper village takes the water and the lower one is dry', () => {
+    const [upper, lower] = run(pair(true, true))
+    expect(upper.ties?.[2] ?? 0).toBeLessThan(-0.05)
+    expect(lower.log.some(line => line.includes('забрали воду'))).toBe(true)
+  })
+  it('leaves them alone when the lower village has enough water', () => {
+    const [upper, lower] = run(pair(true, false))
+    expect(upper.ties?.[2] ?? 0).toBeGreaterThan(-0.05)
+    expect(lower.log.some(line => line.includes('забрали воду'))).toBe(false)
+  })
+})

@@ -97,12 +97,14 @@ export function createTrees(cells: CellData, view: ViewUniforms, backend: any, c
       const autumn = mix(vec3(0.78, 0.42, 0.04), vec3(0.62, 0.1, 0.03), smoothstep(0.3, 0.8, state.w.mul(13).fract()))
       color = mix(color, autumn, view.autumn.mul(crownOnly).mul(smoothstep(0.1, 0.5, state.w.mul(5).fract().add(view.autumn.mul(0.5)))))
       color = mix(color, vec3(0.2, 0.15, 0.11), view.winter.mul(crownOnly).mul(0.9))
+      const bloom = smoothstep(0.5, 0.72, mx_noise_float(local.mul(3.5).add(state.w.mul(23))).mul(0.5).add(0.5)).mul(smoothstep(0.35, 0.5, state.w.mul(3).fract()))
+      color = mix(color, vec3(0.98, 0.84, 0.9), view.spring.mul(crownOnly).mul(bloom).mul(0.9))
     }
     if (list >= BUSH) {
       color = mix(color, vec3(0.6, 0.3, 0.06), view.autumn.mul(0.7))
       color = mix(color, vec3(0.22, 0.18, 0.13), view.winter.mul(0.6))
     }
-    color = mix(color, vec3(0.85, 0.9, 0.95), smoothstep(0.1, 0.8, state.y).mul(smoothstep(float(1.5), float(5), local.y)))
+    color = mix(color, vec3(0.85, 0.9, 0.95), smoothstep(0.03, 0.35, state.y).mul(smoothstep(float(1.5), float(5), local.y)))
     color = mix(color, vec3(0.04, 0.025, 0.02), smoothstep(0.02, 0.4, state.x))
     material.colorNode = color
     if (leafy) {

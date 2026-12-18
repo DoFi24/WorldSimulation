@@ -88,6 +88,7 @@ describe('generations', () => {
     const reports = []
     for (let t = 0; t < seconds; t += 1) {
       reports.push(folk.advance(1, land(), towns, [], night))
+      folk.move(1, land())
     }
     return reports
   }

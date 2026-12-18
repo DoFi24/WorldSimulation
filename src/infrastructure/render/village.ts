@@ -20,6 +20,8 @@ const STALE = 1000
 const ARCH = 8
 const SUNKEN = 0.16
 const DETAIL_RANGE = 520
+const LIGHT_POOL = 6
+const LIGHT_REACH = 24
 const TOWN_REACH = 320
 const OVERGROWN = 250
 const PLAZA = 23
@@ -95,6 +97,9 @@ const RICH = new THREE.Color(0x6a4628)
 
 export class Village {
   readonly group = new THREE.Group()
+  readonly glow = new THREE.Group()
+  private readonly pool = Array.from({ length: LIGHT_POOL }, () => new THREE.PointLight(0xffa850, 0, LIGHT_REACH, 1.6))
+  private glows: { x: number; y: number; z: number; weight: number }[] = []
   private readonly material = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, flatShading: true, vertexColors: true, side: THREE.DoubleSide })
   private readonly thatch = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, flatShading: true, side: THREE.DoubleSide })
   private readonly glass = new THREE.MeshStandardNodeMaterial({ color: 0x35506b, roughness: 0.25, flatShading: true })
@@ -131,6 +136,8 @@ export class Village {
   private readonly pits = this.painted([[new THREE.CylinderGeometry(4.4, 5, 0.5, 10).translate(0, 0.25, 0), 0x9c5a3c], [new THREE.CylinderGeometry(2.4, 2.4, 0.2, 10).translate(0.4, 0.55, 0.3), 0x6e3c28], [new THREE.IcosahedronGeometry(1.1, 0).translate(-3.2, 0.8, 1.8), 0xb4704c]], 40)
   private readonly pans = this.painted([[new THREE.CylinderGeometry(5.5, 5.8, 0.3, 9).translate(0, 0.15, 0), 0xe9e4da], ...[[-1.6, 1.2], [1.9, -0.7], [0.3, -2.4]].map(([x, z]): Shape => [new THREE.OctahedronGeometry(0.8, 0).translate(x, 0.8, z), 0xffffff])], 40)
   private readonly thickets = this.painted([[new THREE.IcosahedronGeometry(1.4, 0).translate(0, 0.9, 0), 0x4f7a2e], [new THREE.IcosahedronGeometry(1, 0).translate(1.5, 0.6, 0.8), 0x5f8c35], [new THREE.IcosahedronGeometry(0.8, 0).translate(-1.3, 0.5, -0.9), 0x47702a]], 80)
+  private readonly leantos = this.painted([[box(3.2, 0.14, 2.6, 0, 1.55, 0).rotateZ(0.42), 0x6b4a2e], [box(0.14, 1.9, 0.14, -1.3, 0.95, 1.1), 0x5a3b22], [box(0.14, 1.9, 0.14, -1.3, 0.95, -1.1), 0x5a3b22], [box(0.14, 1.1, 0.14, 1.3, 0.55, 1.1), 0x5a3b22], [box(0.14, 1.1, 0.14, 1.3, 0.55, -1.1), 0x5a3b22], [new THREE.TorusGeometry(0.7, 0.2, 4, 8).rotateX(Math.PI / 2).translate(2.6, 0.2, 0), 0x6d6660], [new THREE.CircleGeometry(0.45, 6).rotateX(-Math.PI / 2).translate(2.6, 0.3, 0), 0xd1612a]], 20)
+  private readonly bonfires = this.painted([[box(1.8, 0.25, 0.25, 0, 0.2, 0).rotateY(0.5), 0x4a3320], [box(1.8, 0.25, 0.25, 0, 0.2, 0).rotateY(2.1), 0x4a3320], [new THREE.ConeGeometry(0.75, 2.2, 6).translate(0, 1.3, 0), 0xf08a2a], [new THREE.ConeGeometry(0.4, 1.5, 5).translate(0, 1.45, 0), 0xffd860]], 20)
   private readonly cairns = this.painted([[rod(0.7, 0.5, 6, 0, 0.25, 0), 0x8b857c], [rod(0.45, 0.45, 6, 0, 0.72, 0), 0x9b948a], [rod(0.12, 2.4, 4, 0, 2, 0), 0x6b4a2e], [box(1, 0.55, 0.05, 0.5, 2.9, 0), 0xc8413a]], 60)
   private readonly schools = this.painted([[box(8, 3.4, 5, 0, 1.7, 0), 0xe4d8be], [box(8.2, 0.4, 5.2, 0, 0.2, 0), 0x8b857c], ...gable(8, 2, 5, 3.4, 0x2f5f7a, 0xe4d8be), ...[-2.6, 0, 2.6].map((x): Shape => [box(1, 1.4, 0.15, x, 1.9, 2.55), 0x35506b]), [rod(0.08, 2.2, 4, 0, 6.4, 0), 0x6b4a2e], [box(1.1, 0.6, 0.05, 0.55, 7.2, 0), 0xc8413a]], 8)
   private readonly halls = this.painted([[box(11, 5, 7, 0, 2.5, 0), 0xd9c9a3], [box(11.3, 0.5, 7.3, 0, 0.25, 0), 0x7d776e], ...gable(11, 2.6, 7, 5, 0x8c3b2e, 0xd9c9a3), [box(3, 11, 3, 0, 5.5, 2.4), 0xe2d3ac], [new THREE.ConeGeometry(2.6, 3.6, 4).rotateY(Math.PI / 4).translate(0, 12.8, 2.4), 0x2f5f7a], [box(1.2, 1.2, 0.15, 0, 9.3, 3.95), 0xf4efe0], [box(1.6, 2.6, 0.15, 0, 1.3, 3.95), 0x5a3d28], ...[-4, -2.6, 2.6, 4].map((x): Shape => [box(0.9, 1.5, 0.15, x, 2.8, 3.55), 0x35506b])], 8)
@@ -168,7 +175,7 @@ export class Village {
       this.roofs.set(style, this.mesh(paint(PLANS[style].roof), MAX_HOUSES, this.thatch, false))
     }
     this.crops.setColorAt(0, this.tint)
-    for (const mesh of [this.wells, this.stalls, this.towers, this.woodpiles, this.fences, this.stacks, this.sacks, this.torches, this.lights, this.heaps, this.graves, this.forges, this.kilns, this.granaries, this.stumps, this.felled, this.beds, this.springs, this.cellars, this.grottoes, this.outcrops, this.pits, this.pans, this.thickets, this.cairns, this.schools, this.halls, this.bathhouses, this.arches, this.slabs, this.fountains, this.flags, this.lampposts, this.lamps, this.barracks, this.drills, this.workshops, this.sewers]) {
+    for (const mesh of [this.wells, this.stalls, this.towers, this.woodpiles, this.fences, this.stacks, this.sacks, this.torches, this.lights, this.heaps, this.graves, this.forges, this.kilns, this.granaries, this.stumps, this.felled, this.beds, this.springs, this.cellars, this.grottoes, this.outcrops, this.pits, this.pans, this.thickets, this.cairns, this.leantos, this.bonfires, this.schools, this.halls, this.bathhouses, this.arches, this.slabs, this.fountains, this.flags, this.lampposts, this.lamps, this.barracks, this.drills, this.workshops, this.sewers]) {
       this.landlocked.add(mesh)
     }
     for (const mesh of [this.soil, this.crops, this.beds, this.slabs, this.sewers]) {
@@ -177,11 +184,13 @@ export class Village {
     this.soil.setColorAt(0, this.tint)
     this.rubble.setColorAt(0, this.tint)
     this.glass.emissive.set(0xffb45a)
+    this.glow.add(...this.pool)
     this.lamp.emissive.set(0xffc46a)
   }
   
   update(life: Life, map: HeightMap, season: number, daylight: number, depth: (x: number, z: number) => number, sight: Sight): void {
     this.glass.emissiveIntensity = daylight < 0.6 ? (0.6 - daylight) * 9 : 0
+    this.shine(sight, daylight)
     this.lamp.emissiveIntensity = daylight < 0.6 ? (0.6 - daylight) * 12 : 0
     const towns = life.people.settlements()
     const levels = towns.map(town => (!sight.sees(town, TOWN_REACH) ? 0 : sight.away(town, heightAt(map, town.x, town.z)) < DETAIL_RANGE ? 2 : 1))
@@ -194,6 +203,7 @@ export class Village {
     this.drawnAt = performance.now()
     this.depth = depth
     this.counts.clear()
+    this.glows = []
     life.stumps().filter(stump => sight.sees(stump, 40)).forEach(stump => {
       const turn = seedOf(stump.x, stump.z) * 6
       this.put(this.stumps, map, stump.x, stump.z, 0, turn)
@@ -223,6 +233,7 @@ export class Village {
       }
       this.houses(town, map, near)
       if (near) {
+        town.houses.forEach(house => this.glows.push({ x: house.x, y: heightAt(map, house.x, house.z) + 2.4, z: house.z, weight: 0.55 }))
         this.remains(town, map)
         this.square(town, map, daylight)
         this.plots(town, map)
@@ -232,6 +243,7 @@ export class Village {
         const mesh = place.kind === 'cave' ? this.grottoes : place.kind === 'ore' ? this.outcrops : this.cairns
         this.put(mesh, map, place.x, place.z, -0.3, seedOf(place.x, place.z) * 6)
       })
+      town.shelters?.forEach(site => this.put(this.leantos, map, site.x, site.z, 0, seedOf(site.x, site.z) * 6))
       town.fields.forEach((field, i) => {
         const turn = (i % 3) * 0.3
         const patch = this.put(this.soil, map, field.x, field.z, 0.35, turn)
@@ -338,6 +350,24 @@ export class Village {
     })
   }
   
+  private shine(sight: Sight, daylight: number): void {
+    const dark = Math.min(1, Math.max(0, (0.6 - daylight) * 4))
+    const half = this.plot / 2
+    const near = this.glows
+      .map(glow => ({ glow, distance: Math.hypot(glow.x - sight.eye.x, glow.z - sight.eye.z) }))
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, LIGHT_POOL)
+    this.pool.forEach((light, i) => {
+      const pick = near[i]
+      if (!pick || dark === 0) {
+        light.intensity = 0
+        return
+      }
+      light.position.set(pick.glow.x - half, pick.glow.y, pick.glow.z - half)
+      light.intensity = dark * 7 * pick.glow.weight * (0.9 + Math.sin(performance.now() * 0.011 + i * 2.1) * 0.1)
+    })
+  }
+  
   private square(town: Settlement, map: HeightMap, daylight: number): void {
     const around = (angle: number, reach: number) => ({ x: town.x + Math.cos(angle) * reach, z: town.z + Math.sin(angle) * reach })
     const turn = (town.axis ?? seedOf(town.x, town.z) * Math.PI * 2) + Math.PI / 4
@@ -350,6 +380,10 @@ export class Village {
     const yard = yardOf(town)
     for (let i = 0; i < Math.min(12, Math.floor(town.wood / 3)); i++) {
       this.put(this.woodpiles, map, yard.x + (i % 4) * 2.2 - 3.3, yard.z + Math.floor(i / 4) * 2, 0, turn)
+    }
+    if (Math.max(town.feast ?? 0, town.cheer ?? 0) > town.age) {
+      this.put(this.bonfires, map, well.x + 6, well.z, 0, turn)
+      this.glows.push({ x: well.x + 6, y: heightAt(map, well.x + 6, well.z) + 2.2, z: well.z, weight: 1 })
     }
     if (knows(town, 'well')) {
       this.put(this.wells, map, well.x, well.z, 0, turn)
@@ -370,6 +404,7 @@ export class Village {
     for (let i = 0; i < 4; i++) {
       const spot = around(turn + (i * Math.PI) / 2, 16)
       this.put(this.torches, map, spot.x, spot.z, 0, 0)
+      this.glows.push({ x: spot.x, y: heightAt(map, spot.x, spot.z) + 2.6, z: spot.z, weight: 1 })
       if (daylight < 0.55) {
         this.put(this.lights, map, spot.x, spot.z, 2.6, 0, 1, 0.9 + Math.sin(performance.now() * 0.02 + i) * 0.2)
       }

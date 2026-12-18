@@ -21,12 +21,18 @@ import { createEnvironment } from './environment'
 import { Herds } from './herds'
 import { createPrecipitation } from './precipitation'
 import { CellData, createPaintMap, createViewUniforms } from './shared'
+import { createRealmMaps, RealmPainter } from './realm'
+import { Panorama } from './panorama'
+import { Story } from './story'
+import { castFrom, metersPerPixel, shadowStride, shadowTier, type ShadowTier } from './budget'
+import type { ChronicleEntry } from '../../domain/chronicle/Chronicle'
 import { createTerrain } from './terrain'
 import type { TiledSurface } from './tiledSurface'
 import { Links } from './links'
 import { Navigation } from './navigation'
 import { loadTextures } from './textures'
 import { createGrass } from './grass'
+import { createLeaves } from './leaves'
 import { createTrees } from './trees'
 import { loadTreeShapes } from './treeModels'
 import { Village } from './village'
@@ -48,6 +54,8 @@ export interface SceneFrame {
   summary: LandSummary | null
   wind: number
   season: number
+  story: readonly ChronicleEntry[]
+  year: number
   day: { phase: number; light: number }
   rain: number
   mist: number
@@ -64,6 +72,13 @@ export class WorldView {
   private surfaces: TiledSurface[] = []
   private links!: Links
   private signs!: Signs
+  private realm!: RealmPainter
+  private panorama!: Panorama
+  private story!: Story
+  private casters: THREE.Object3D[] = []
+  private shadowTier: ShadowTier = 'detailed'
+  private shadowEvery = 4
+  private shadowFrames = 0
   private harbor!: Harbor
   
   private constructor(
@@ -88,6 +103,7 @@ export class WorldView {
     private readonly celestial: ReturnType<typeof createCelestial>,
     private readonly settlements: Settlements,
     private readonly grass: ReturnType<typeof createGrass>,
+    private readonly leaves: ReturnType<typeof createLeaves>,
   ) {}
   
   static async create(canvas: HTMLCanvasElement, grid: GridSpec): Promise<WorldView> {
@@ -114,6 +130,7 @@ export class WorldView {
     const precipitation = createPrecipitation(cells.plot, air)
     const effects = new Effects(cells.plot)
     const paint = createPaintMap()
+    const realmMaps = createRealmMaps()
     const structures = new Structures(cells.plot, paint)
     const herds = new Herds(cells.plot)
     const crowd = new Crowd(cells.plot)
@@ -124,14 +141,21 @@ export class WorldView {
     const celestial = createCelestial()
     const signs = new Signs(cells.plot)
     const harbor = new Harbor(cells.plot)
-    scene.add(settlements.group, celestial.group, links.group, signs.group, harbor.group)
+    const panorama = new Panorama(cells.plot)
+    const story = new Story(cells.plot)
+    scene.add(story.group, panorama.group, settlements.group, celestial.group, links.group, signs.group, harbor.group)
     const cellBuffer: GPUBuffer = backend.get(cells.attribute).buffer
     const trees = createTrees(cells, uniforms, backend, cellBuffer, treeShapes ?? undefined)
     const grass = createGrass(cells, uniforms, paint)
-    const surfaces = [createTerrain(cells, air, maps, uniforms, paint), createWater(cells, uniforms)]
-    scene.add(...surfaces.map(surface => surface.group), trees.group, grass.group, walls.group, walls.sliced, createClouds(air, cells.plot, uniforms), precipitation.mesh, effects.group, structures.group, herds.group, crowd.group, badges.group, village.group)
-    const view = new WorldView(backend.device, cellBuffer, airBuffer, renderer, scene, rig, cells, uniforms, environment, precipitation, effects, structures, herds, crowd, badges, village, walls.sliced, trees, celestial, settlements, grass)
+    const leaves = createLeaves(cells, uniforms)
+    const surfaces = [createTerrain(cells, air, maps, uniforms, paint, realmMaps), createWater(cells, uniforms)]
+    scene.add(...surfaces.map(surface => surface.group), trees.group, grass.group, leaves.group, walls.group, walls.sliced, createClouds(air, cells.plot, uniforms), precipitation.mesh, effects.group, structures.group, herds.group, crowd.group, badges.group, village.group, village.glow)
+    const view = new WorldView(backend.device, cellBuffer, airBuffer, renderer, scene, rig, cells, uniforms, environment, precipitation, effects, structures, herds, crowd, badges, village, walls.sliced, trees, celestial, settlements, grass, leaves)
     view.surfaces = surfaces
+    view.casters = [trees.group, crowd.group, herds.group, structures.group, village.group, harbor.group, settlements.group]
+    view.realm = new RealmPainter(cells.plot, realmMaps)
+    view.panorama = panorama
+    view.story = story
     view.links = links
     view.signs = signs
     view.harbor = harbor
@@ -164,10 +188,25 @@ export class WorldView {
   }
   
   setQuality(pixels: number, shadowEvery: number): void {
-    this.environment.setShadowEvery(shadowEvery)
+    this.shadowEvery = shadowEvery
+    this.environment.setShadowEvery(shadowEvery * shadowStride(this.shadowTier))
     if (pixels !== this.pixels) {
       this.pixels = pixels
       this.resize()
+    }
+  }
+  
+  private budgetShadows(): void {
+    const camera = this.rig.camera
+    const pixel = metersPerPixel(camera.position.distanceTo(this.rig.controls.target), camera.fov, window.innerHeight)
+    const next = shadowTier(pixel, this.shadowTier)
+    const changed = next !== this.shadowTier
+    this.shadowTier = next
+    if (changed || this.shadowFrames++ % 90 === 0) {
+      castFrom(this.casters, next === 'detailed')
+    }
+    if (changed) {
+      this.environment.setShadowEvery(this.shadowEvery * shadowStride(next))
     }
   }
   
@@ -194,7 +233,7 @@ export class WorldView {
     const windX = Math.cos(weather.windAngle) * weather.wind * frame.wind
     const windZ = Math.sin(weather.windAngle) * weather.wind * frame.wind
     this.effects.update(frame.seconds, { events: frame.events, map: frame.map, summary: frame.seconds > 0 ? frame.summary : null, windX, windZ, chimneys: frame.seconds > 0 ? this.chimneys(frame.life, daylight, frame.season, sight) : [], sight })
-    this.environment.update({ daylight: lit, sunAngle: phase * Math.PI + 2.3, cloud: weather.cloud * 0.6, fog: Math.max(weather.fog, frame.mist * 0.85), flash: this.effects.flash })
+    this.environment.update({ daylight: lit, sunAngle: phase * Math.PI + 2.3, cloud: weather.cloud * 0.9, fog: Math.max(weather.fog, frame.mist * 0.85), flash: this.effects.flash })
     this.precipitation.update(frame.seconds, { windX, windZ })
     this.sinceBuilt += realSeconds
     if (this.sinceBuilt >= (frame.chronicle ? SKIM_REDRAW : REDRAW)) {
@@ -207,6 +246,9 @@ export class WorldView {
     this.settlements.update(frame.seconds, frame.life, frame.map, daylight, sight)
     this.harbor.update(frame.seconds, frame.life, frame.map, (x, z) => this.depth(frame.summary, x, z), sight)
     this.links.update(realSeconds, frame.life, frame.map)
+    this.realm.update(realSeconds, frame.life)
+    this.panorama.update(realSeconds, frame.life, frame.map, this.uniforms.overview.value, this.rig.camera, { x: windX, z: windZ })
+    this.shiftTo(this.uniforms.overview, Math.min(1, Math.max(0, (this.rig.camera.position.distanceTo(this.rig.controls.target) / this.cells.plot - 0.12) / 0.4)), realSeconds)
     this.celestial.update(daylight, frame.rain > 0.0003 && daylight > 0.8 && weather.cloud < 0.9 ? 1 : 0, realSeconds)
     this.shift(this.uniforms.autumn, frame.season === 2 ? 1 : 0, realSeconds)
     this.shift(this.uniforms.spring, frame.season === 0 ? 1 : 0, realSeconds)
@@ -218,6 +260,7 @@ export class WorldView {
     }
     this.badges.update(this.rig.camera, frame.life, frame.map)
     this.signs.update(this.rig.camera, frame.life, frame.map)
+    this.story.update(this.rig.camera, frame.story, frame.year, frame.map, this.uniforms.overview.value)
     this.crowd.group.visible = !frame.chronicle
     this.herds.group.visible = !frame.chronicle
     this.badges.group.visible = !frame.chronicle
@@ -230,7 +273,9 @@ const camera = this.rig.camera
     }
     this.trees.update(camera, this.rig.controls.target, frame.life.people.settlements().map(town => ({ x: town.x, z: town.z, radius: Math.min(240, 30 + town.houses.length * 1.6) })))
     this.grass.update(camera.position, this.rig.controls.target)
+    this.leaves.update(camera.position, this.rig.controls.target, this.uniforms.autumn.value)
     this.surfaces.forEach(surface => surface.refine(camera.position))
+    this.budgetShadows()
     this.renderer.render(this.scene, camera)
     camera.position.copy(kept)
   }
@@ -242,6 +287,15 @@ const camera = this.rig.camera
     const scale = summary.size / this.cells.plot
     const at = Math.min(summary.size - 1, Math.floor(z * scale)) * summary.size + Math.min(summary.size - 1, Math.floor(x * scale))
     return summary.data[at * SUMMARY_FLOATS + 1]
+  }
+  
+  private shiftTo(uniform: { value: number }, target: number, seconds: number): void {
+    uniform.value += (target - uniform.value) * Math.min(1, seconds * 3)
+  }
+  
+  setLayer(index: number): void {
+    this.uniforms.layer.value = index
+    this.realm.setLayer(index)
   }
   
   private shift(uniform: { value: number }, target: number, seconds: number): void {

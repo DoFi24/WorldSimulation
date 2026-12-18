@@ -14,6 +14,7 @@ const years = (folk: Folk, village: Settlement, count: number) => {
   const deaths: Death[] = []
   for (let t = 0; t < count * 240; t += 1) {
     deaths.push(...folk.advance(1, land, [village], [], false).died)
+    folk.move(1, land)
   }
   return deaths
 }

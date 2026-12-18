@@ -1,3 +1,4 @@
+import { trusting, warlike } from './chief'
 import { rampart } from './stature'
 import { knows } from '../knowledge/learning'
 import type { News, Point } from '../life/Land'
@@ -121,7 +122,7 @@ function deal(seller: Settlement, buyer: Settlement): News | null {
 function struck(seller: Settlement, buyer: Settlement, cargo: 'grain' | 'wood', text: string): News {
   buyer.dealt = buyer.age
   buyer.shipment = { cargo, until: buyer.age + CARRIAGE }
-  bond(seller, buyer, TRUST)
+  bond(seller, buyer, TRUST * trusting(seller) * trusting(buyer))
   return note([seller, buyer], text, buyer)
 }
 
@@ -133,7 +134,7 @@ function march(town: Settlement, towns: readonly Settlement[], random: Random, s
   const larder = starving(town) ? foes.find(rich) : undefined
   const owner = larder ? undefined : foes.find(other => coveted(town, other))
   const victim = larder ?? owner
-  if (!victim || random() > seconds * (larder ? 0.05 : 0.008)) {
+  if (!victim || random() > seconds * (larder ? 0.05 : 0.008) * warlike(town)) {
     return null
   }
   const prize = owner ? coveted(town, owner) : undefined

@@ -12,6 +12,8 @@ import type { Impact, Land, LandSample, News, Point } from '../life/Land'
 import { calendarInfo, YEAR_SECONDS } from '../time/Calendar'
 import type { Random } from '../world/noise'
 import { barracksOf, drillOf, workshopOf, fieldSitesOf, forgeOf, gardenSitesOf, isCity, kilnOf, lotsOf, penOf, orient, graveGround, terrainAt, type Lot } from './layout'
+import { studious, trusting } from './chief'
+import { customFor } from './customs'
 import { placeAt, PLACES, remember } from './exploration'
 import { bond, NEIGHBOURHOOD, relate, stanceOf, tieOf } from './relations'
 import { findRoute } from './routes'
@@ -20,7 +22,7 @@ import { situationOf } from './situation'
 import { Fortifier, LODE } from './fortifier'
 
 export * from './settlement'
-import type { Canal, CivilizationReport, Levee, Field, Highway, House, Relic, Settlement, Site } from './settlement'
+import type { Canal, CivilizationReport, Flow, Levee, Field, Highway, House, Relic, Rumour, Settlement, Site } from './settlement'
 import { RANKS } from './settlement'
 import { garrison, hamlet, rampart, workshop } from './stature'
 import { behind, FLEET, Sea, seaSide, type SeaState, type Side, type Voyage } from './sea'
@@ -63,12 +65,29 @@ const WOODED_REST = YEAR_SECONDS / 4
 const RIVALRY = 0.00002
 const CURING = 0.5
 const HIGH_WATER = 0.12
+const DROWNING = 0.2
+const RIVER_REACH = 420
+const WATER_GRUDGE = 0.004
+const DROWNED_CROP = 0.004
+const SILT_SPRING = 0.0012
+const SILT_SUMMER = 0.0004
 const WORST_BLOW = 0.3
 const FLOODED_PIT = 0.4
 const SICK_SEASON = YEAR_SECONDS / 4
 const FADED = 0.0005
 const SPREAD = 0.003
 const SHUT = 0.15
+const GOSSIP = 0.02
+const STREAM_LIFE = 240
+const CARAVAN_TRUST = 0.03
+const CARAVAN_SPARE = 4
+const CARAVAN_LOAD = 12
+const SLAUGHTER = 0.8
+const LEAN_HAY = 0.3
+const SALTING = 400
+const WARY = 0.6
+const RUMOUR_TIME = 600
+const AID = 2
 const CARRIED_SHARE = 0.7
 const DOWNPOUR = 0.0008
 const SLIDE_RATE = 0.0008
@@ -187,6 +206,7 @@ export class Civilization {
   private created = 0
   private left: Relic[] = []
   private clock = 0
+  private flows: Flow[] = []
   private season = 0
   private pending: News[] = []
   private minerals: Deposit[] | null = null
@@ -263,6 +283,11 @@ export class Civilization {
     return this.minerals ?? []
   }
   
+  streams(): readonly Flow[] {
+    this.flows = this.flows.filter(flow => this.clock - flow.born < STREAM_LIFE)
+    return this.flows
+  }
+  
   relics(): readonly Relic[] {
     return this.left
   }
@@ -320,6 +345,29 @@ export class Civilization {
     }
   }
   
+  caravan(fromId: number, toId: number): News | null {
+    const from = this.towns.find(candidate => candidate.id === fromId)
+    const to = this.towns.find(candidate => candidate.id === toId)
+    if (!from || !to) {
+      return null
+    }
+    const before = stanceOf(from, to)
+    bond(from, to, CARAVAN_TRUST * trusting(from) * trusting(to))
+    const [rich, poor] = from.food / Math.max(1, from.people) > to.food / Math.max(1, to.people) ? [from, to] : [to, from]
+    if (rich.food > rich.people * CARAVAN_SPARE && poor.food < poor.people * CARAVAN_SPARE) {
+      const load = Math.min(CARAVAN_LOAD, rich.food - rich.people * CARAVAN_SPARE)
+      rich.food -= load
+      poor.food += load
+    }
+    if (before === 'friend' || stanceOf(from, to) !== 'friend') {
+      return null
+    }
+    const text = `Обоз из «${from.name}» дошёл до «${to.name}»: теперь они друзья`
+    from.log = [text, ...from.log].slice(0, 6)
+    to.log = [text, ...to.log].slice(0, 6)
+    return { text, topic: 'growth', point: { x: to.x, z: to.z } }
+  }
+  
   mourn(id: number, name: string, point: Point): News | null {
     const town = this.towns.find(candidate => candidate.id === id)
     if (!town) {
@@ -341,7 +389,13 @@ export class Civilization {
     const before = this.season
     this.season = land.season ?? calendarInfo({ elapsed: this.clock }).seasonIndex
     if (before === AUTUMN && this.season === WINTER) {
-      this.towns.forEach(town => this.celebrate(town, report))
+      this.towns.forEach(town => {
+        this.celebrate(town, report)
+        this.stockUp(town, report)
+      })
+    }
+    if (before !== this.season) {
+      this.towns.forEach(town => this.observe(town, before, this.season, report))
     }
     if (before === WINTER && this.season === SPRING) {
       this.foretell(report)
@@ -362,6 +416,7 @@ export class Civilization {
       this.sink(town, land, report)
       this.clearRuins(town, seconds)
       this.till(town, seconds, land)
+      this.inundate(town, seconds, land, report)
       this.farm(town, seconds, land)
       this.weather(town, seconds, land, report)
       this.drink(town, seconds, land, report)
@@ -381,8 +436,10 @@ export class Civilization {
     this.demote(report)
     this.survey(land)
     this.contagion(seconds, report)
+    this.gossip(seconds, report)
     this.trade(seconds)
     this.quarrel(seconds, report)
+    this.divert(seconds, land, report)
     this.flock(seconds, land)
     report.news.push(...relate(this.towns, seconds, this.random))
     this.abandon(report)
@@ -707,6 +764,32 @@ export class Civilization {
     }
   }
   
+  private inundate(town: Settlement, seconds: number, land: Land, report: CivilizationReport): void {
+    const drowned = town.fields.filter(field => land.sample(field.x, field.z).water > DROWNING)
+    if (drowned.length === 0 || town.fields.length === 0) {
+      return
+    }
+    const growing = this.season !== WINTER && this.season !== SPRING
+    let lost = 0
+    for (const field of drowned) {
+      const crop = field.crop ?? 0
+      if (growing && crop > 0) {
+        const spoiled = Math.min(crop, seconds * DROWNED_CROP)
+        field.crop = crop - spoiled
+        lost += spoiled
+      }
+      field.soil = Math.min(1, (field.soil ?? 1) + seconds * (growing ? SILT_SUMMER : SILT_SPRING))
+    }
+    const share = drowned.length / town.fields.length
+    const stamp = Math.floor(this.clock / YEAR_SECONDS) * 4 + this.season
+    if (share < 0.25 || town.inundated === stamp) {
+      return
+    }
+    town.inundated = stamp
+    const at = drowned[0]
+    this.tell(town, growing && lost > 0 ? `${town.name}: разлив затопил поля, посевы гибнут` : `${town.name}: половодье залило поля, на них останется ил`, 'flood', report, at)
+  }
+  
   private till(town: Settlement, seconds: number, land: Land): void {
     const dung = Math.min(1, (town.manure ?? 0) / 10)
     town.manure = Math.max(0, (town.manure ?? 0) - seconds * 0.05)
@@ -796,7 +879,7 @@ export class Civilization {
   
   private migrateAway(town: Settlement, seconds: number, land: Land, report: CivilizationReport): void {
     town.starved = town.hungry ? (town.starved ?? 0) + seconds : 0
-    const poisoned = (town.tainted ?? 0) > FED_UP
+    const poisoned = (town.tainted ?? 0) > FED_UP || (town.parched ?? 0) > FED_UP / 12
     if (town.hall || town.houses.length >= MOVABLE || (!poisoned && town.starved < FAMISHED) || (town.uprooted !== undefined && town.age - town.uprooted < ROOTED)) {
       return
     }
@@ -812,8 +895,9 @@ export class Civilization {
     if (!first) {
       return
     }
+    this.flows.push({ from: { x: town.x, z: town.z }, to: { x: site.x, z: site.z }, size: town.people, born: this.clock, kind: 'move' })
     this.desert(town)
-    Object.assign(town, { x: site.x, z: site.z, axis, terrain, tainted: 0, hungry: false, starved: 0, wall: undefined, shape: undefined, weir: undefined, sewer: undefined, port: undefined, penSite: undefined, channel: undefined, aqueduct: undefined, wheel: undefined, mills: [], boats: [], canals: [], quarters: [], route: undefined, watered: undefined, cramped: 0, barren: 0 })
+    Object.assign(town, { x: site.x, z: site.z, axis, terrain, tainted: 0, parched: 0, hungry: false, starved: 0, wall: undefined, shape: undefined, weir: undefined, sewer: undefined, port: undefined, penSite: undefined, channel: undefined, aqueduct: undefined, wheel: undefined, mills: [], boats: [], canals: [], quarters: [], route: undefined, watered: undefined, cramped: 0, barren: 0 })
     town.houses = [{ ...first, grand: false, built: 1, ground: this.firm(land.sample(first.x, first.z)) }]
     report.felled.push(first)
     this.tell(town, `${town.name}: ${poisoned ? 'вода здесь отравлена' : 'земля больше не кормит'}, люди снялись с места и ушли на новое`, 'migration', report)
@@ -1167,6 +1251,31 @@ export class Civilization {
     report.ploughed.push(overgrown[Math.floor(this.random() * overgrown.length)])
   }
   
+  private observe(town: Settlement, before: number, now: number, report: CivilizationReport): void {
+    const custom = customFor(town, before, now, ((town.id * 7 + Math.floor(this.clock / YEAR_SECONDS)) % 10) / 10)
+    if (!custom || town.houses.length === 0) {
+      return
+    }
+    town.feast = town.age + FEAST
+    town.customs = [...new Set([...(town.customs ?? []), custom.title])]
+    this.tell(town, `${town.name}: ${custom.title}, ${custom.text}`, 'growth', report)
+  }
+  
+  private stockUp(town: Settlement, report: CivilizationReport): void {
+    if (town.houses.length === 0 || town.people < 6) {
+      return
+    }
+    if (knows(town, 'herding') || knows(town, 'cattle')) {
+      const fed = (town.hay ?? 0) >= town.people * LEAN_HAY
+      town.food += town.people * (fed ? SLAUGHTER : SLAUGHTER * 1.6)
+      this.tell(town, fed ? `${town.name}: осенний забой скота, мясо заготовили на зиму` : `${town.name}: сена мало, часть скота пошла под нож до зимы`, 'growth', report)
+    }
+    if (knows(town, 'preserving') || town.supply?.includes('salt')) {
+      town.salted = town.age + SALTING
+      this.tell(town, `${town.name}: засолили и завялили запасы на зиму`, 'growth', report)
+    }
+  }
+  
   private celebrate(town: Settlement, report: CivilizationReport): void {
     if (town.fields.length === 0 || town.food < town.people * PLENTIFUL) {
       return
@@ -1179,7 +1288,7 @@ export class Civilization {
     town.knowledge ??= former(town.tech)
     town.losses = Math.max(0, (town.losses ?? 0) - seconds * 0.002)
     town.burnt = Math.max(0, (town.burnt ?? 0) - seconds * 0.001)
-    town.pondered = (town.pondered ?? 0) + seconds
+    town.pondered = (town.pondered ?? 0) + seconds * studious(town)
     if (town.pondered < THOUGHT) {
       return
     }
@@ -1382,7 +1491,8 @@ export class Civilization {
       if (!knows(a, 'barter') && !knows(b, 'barter')) {
         continue
       }
-      const share = (a.food / Math.max(1, a.people) - b.food / Math.max(1, b.people)) * Math.min(a.people, b.people) * Math.min(0.5, seconds * (knows(a, 'wheel') || knows(b, 'wheel') ? 0.06 : 0.03) * (knows(a, 'market') || knows(b, 'market') ? 2 : 1))
+      const aid = this.heard(a, b, 'hunger') || this.heard(b, a, 'hunger') ? AID : 1
+      const share = (a.food / Math.max(1, a.people) - b.food / Math.max(1, b.people)) * Math.min(a.people, b.people) * aid * Math.min(0.5, seconds * (knows(a, 'wheel') || knows(b, 'wheel') ? 0.06 : 0.03) * (knows(a, 'market') || knows(b, 'market') ? 2 : 1))
       a.food = Math.max(0, a.food - share)
       b.food = Math.max(0, b.food + share)
       const logs = (a.wood - b.wood) * Math.min(0.5, seconds * 0.02)
@@ -1391,6 +1501,27 @@ export class Civilization {
       if (Math.abs(logs) > 0.05 || Math.abs(share) > 0.2) {
         const mineral = b.shipment && b.shipment.until > b.age && b.shipment.cargo in CARRIED
         b.shipment = mineral ? b.shipment : { cargo: Math.abs(logs) * 8 > Math.abs(share) ? 'wood' : 'grain', until: b.age + CARRIAGE }
+      }
+    }
+  }
+  
+  private divert(seconds: number, land: Land, report: CivilizationReport): void {
+    const takes = (town: Settlement) => town.canals.length > 0 || town.weir !== undefined
+    const thirsty = (town: Settlement) => (town.parched ?? 0) > 0 || (town.watered !== undefined && !town.watered.near)
+    for (const [i, a] of this.towns.entries()) {
+      for (const b of this.towns.slice(i + 1)) {
+        if (Math.hypot(a.x - b.x, a.z - b.z) > RIVER_REACH) {
+          continue
+        }
+        const [upper, lower] = land.sample(a.x, a.z).height >= land.sample(b.x, b.z).height ? [a, b] : [b, a]
+        if (!takes(upper) || takes(lower) || !thirsty(lower)) {
+          continue
+        }
+        bond(upper, lower, -seconds * WATER_GRUDGE)
+        if ((lower.feud ?? 0) <= lower.age) {
+          lower.feud = lower.age + YEAR_SECONDS
+          this.tell(lower, `«${lower.name}» винит «${upper.name}» в том, что те забрали воду выше по течению`, 'conflict', report, lower)
+        }
       }
     }
   }
@@ -1486,7 +1617,7 @@ export class Civilization {
     if (excess <= 0) {
       return
     }
-    const keeping = (knows(town, 'preserving') ? 0.35 : 1) * (knows(town, 'cellar') ? 0.6 : 1) * (knows(town, 'pottery') ? 0.85 : 1) * (town.supply?.includes('salt') ? CURING : 1)
+    const keeping = (knows(town, 'preserving') ? 0.35 : 1) * (knows(town, 'cellar') ? 0.6 : 1) * (knows(town, 'pottery') ? 0.85 : 1) * (town.supply?.includes('salt') ? CURING : 1) * ((town.salted ?? 0) > town.age ? 0.5 : 1)
     town.food -= excess * Math.min(0.5, seconds * ROT * SPOILAGE[this.season] * keeping)
   }
   
@@ -1526,6 +1657,29 @@ export class Civilization {
     }
   }
   
+  private heard(town: Settlement, about: Settlement, kind: Rumour['kind']): boolean {
+    return town.rumours?.some(rumour => rumour.about === about.id && rumour.kind === kind && rumour.until > town.age) ?? false
+  }
+  
+  private hearsay(source: Settlement, other: Settlement): number {
+    const value = Math.sin(source.id * 12.9898 + other.id * 78.233 + Math.floor(this.clock / 2) * 3.7) * 43758.5453
+    return value - Math.floor(value)
+  }
+  
+  private gossip(seconds: number, report: CivilizationReport): void {
+    for (const road of this.roads()) {
+      const [a, b] = [road.from as Settlement, road.to as Settlement]
+      for (const [source, other] of [[a, b], [b, a]]) {
+        const kind: Rumour['kind'] | null = source.plague ? 'plague' : source.hungry ? 'hunger' : null
+        if (!kind || stanceOf(source, other) === 'foe' || this.heard(other, source, kind) || this.hearsay(source, other) > seconds * GOSSIP * (1 + (other.traffic ?? 0) / BUSIEST)) {
+          continue
+        }
+        other.rumours = [...(other.rumours ?? []).filter(rumour => rumour.until > other.age), { about: source.id, kind, until: other.age + RUMOUR_TIME }].slice(-4)
+        this.tell(other, kind === 'plague' ? `${other.name}: из «${source.name}» дошёл слух о море, люди закрывают дороги` : `${other.name}: из «${source.name}» дошёл слух о голоде, готовят помощь`, kind === 'plague' ? 'disease' : 'hunger', report)
+      }
+    }
+  }
+  
   private contagion(seconds: number, report: CivilizationReport): void {
     for (const road of this.roads()) {
       const [a, b] = [road.from as Settlement, road.to as Settlement]
@@ -1536,7 +1690,7 @@ export class Civilization {
         }
         const closed = this.quarantines(source) || this.quarantines(other)
         const traffic = 1 + (other.traffic ?? 0) / BUSIEST
-        if (this.random() < seconds * SPREAD * traffic * (closed ? SHUT : 1) * Math.min(1, ill.left / ill.total + 0.2)) {
+        if (this.random() < seconds * SPREAD * traffic * (closed ? SHUT : this.heard(other, source, 'plague') ? WARY : 1) * Math.min(1, ill.left / ill.total + 0.2)) {
           this.sicken(other, ill.total * CARRIED_SHARE * Math.max(MILDEST, this.ward(other)))
           this.tell(other, `Поветрие дошло из «${source.name}» до «${other.name}» по торговой дороге`, 'disease', report)
         }
@@ -1708,6 +1862,9 @@ export class Civilization {
       this.tell(town, `Переселенцы вновь обжили покинутое место «${haunt.name}»`, 'founded', report)
     }
     report.founded++
+    if (origin) {
+      this.flows.push({ from: { x: origin.x, z: origin.z }, to: { x: town.x, z: town.z }, size: town.people, born: this.clock, kind: 'found' })
+    }
     this.tell(town, origin ? `Переселенцы из «${origin.name}» основали «${name}»` : `Люди основали поселение «${name}» у воды`, origin ? 'migration' : 'founded', report)
     return true
   }

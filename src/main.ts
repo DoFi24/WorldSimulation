@@ -38,6 +38,8 @@ function download(blob: Blob, name: string): void {
   window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
+const STORY_COUNT = 40
+
 async function start(): Promise<void> {
   if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) {
     throw new Error('WebGPU unavailable')
@@ -111,6 +113,7 @@ async function start(): Promise<void> {
     },
     resetCamera: () => view.resetCamera(),
     overlay: mode => view.setOverlay(mode),
+    layer: index => view.setLayer(index),
     slice: fraction => view.setSlice(fraction),
     dayCycle: enabled => session.setDayCycle(enabled),
     follow: following =>
@@ -291,7 +294,9 @@ async function start(): Promise<void> {
       map: session.heightMap(),
       summary,
       wind: session.settings().wind,
-      season: session.inChronicle() ? 1 : session.calendar().seasonIndex,
+      season: session.visualSeason(),
+      story: session.chronicle.entries().slice(-STORY_COUNT),
+      year: session.calendar().year,
       chronicle: session.inChronicle(),
       day: session.day(),
       rain: stats?.rain ?? 0,

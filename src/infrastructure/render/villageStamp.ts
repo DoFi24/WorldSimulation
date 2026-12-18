@@ -20,7 +20,7 @@ const sketch = (town: Settlement): string => {
   return [
     town.id, town.x, town.z, town.houses.length, houses, town.fields.length, crops, town.ruins?.length ?? 0, town.gardens?.length ?? 0,
     Math.min(SACKS, Math.floor(town.food / 40)), Math.min(PILES, Math.floor(town.wood / 3)), Math.min(GRAVES, Math.floor(town.graves ?? 0)),
-    town.knowledge?.known.length ?? 0, town.rank, town.hall, Math.floor(town.people / 10), town.weir?.x, town.sewer?.x, town.channel?.length ?? 0, town.places?.length ?? 0,
+    town.knowledge?.known.length ?? 0, town.rank, town.hall, Math.floor(town.people / 10), town.weir?.x, town.sewer?.x, town.channel?.length ?? 0, town.places?.length ?? 0, town.shelters?.length ?? 0, Math.max(town.feast ?? 0, town.cheer ?? 0) > town.age,
   ].join(',')
 }
 

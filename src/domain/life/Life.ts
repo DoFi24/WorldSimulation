@@ -1,11 +1,16 @@
 import { sanctuaries } from '../civilization/works'
-import { Civilization, type Canal, type Highway, type House, type Levee, type Settlement } from '../civilization/Civilization'
+import { Civilization, type Canal, type Flow, type Highway, type House, type Levee, type Settlement } from '../civilization/Civilization'
 import { Folk, LIFE_YEAR, type FolkState, type Moment, type Resident } from '../people/Folk'
 import type { Random } from '../world/noise'
 import { Ecosystem, type Animal, type EcosystemState } from './Ecosystem'
 import { husbandry } from './husbandry'
 import { Trails } from '../people/Trails'
 import type { Death } from '../people/death'
+import { knows } from '../knowledge/learning'
+import { electChief, isStale } from '../civilization/chief'
+import { describeNature } from '../people/nature'
+import { fadeHaunts, isKnown, noteHaunt, type Mark } from '../people/haunts'
+import { YEAR_SECONDS } from '../time/Calendar'
 import type { Impact, Land, News, Point } from './Land'
 
 export type { Animal, AnimalKind, AnimalState, Carcass } from './Ecosystem'
@@ -18,6 +23,28 @@ const GATHERED_WOOD = 0.0035
 const CAUGHT_FOOD = 0.0006
 const WEARING = 0.025
 const SHELTERED = 10
+const WINTER = 3
+const CHIEF_MIN = 8
+const OMENS = ['quake', 'eruption', 'meteor', 'tornado', 'tsunami', 'flood', 'lightning', 'blizzard', 'storm', 'drought']
+const SIGNS: Record<string, string> = { quake: 'землетрясения', eruption: 'извержения', meteor: 'небесного камня', tornado: 'вихря', tsunami: 'великой волны', flood: 'паводка', lightning: 'грозы', blizzard: 'метели', storm: 'бури', drought: 'засухи' }
+const OMEN_REACH = 600
+const OMEN_WAIT = 120
+const RITE = 80
+const FAITH_YEARS = 6
+const CISTERN_DEPTH = 2
+const CATCHING = 0.05
+const DRAUGHT = 0.8
+const SUMMER = 1
+const MOWING = 0.0125
+const TOOL_USE = 0.00018
+const TOOL_UPKEEP = 0.0002
+const REMEDY_STOCK = 8
+const CAMP_SIZE = 25
+const TOOL_WEAR = 0.003
+const TOOL_MENDING = 0.05
+const TOOL_FLOOR = 0.5
+const CAMP_NEED = 90
+const HAY_LIMIT = 6
 const HEAVY = ['deer', 'boar', 'bear', 'cow', 'wolf']
 
 export interface Stump extends Point {
@@ -61,6 +88,7 @@ export class Life {
   readonly trails = new Trails()
   private night = false
   private cut: Stump[] = []
+  private vows: News[] = []
   private buried: Death[] = []
   private moment?: Moment
   private decked: { paths: unknown[]; cells: Set<number>; uses: number } = { paths: [], cells: new Set(), uses: 0 }
@@ -73,6 +101,73 @@ export class Life {
   
   deaths(): readonly Death[] {
     return this.buried
+  }
+  
+  private rule(town: Settlement, citizens: readonly Resident[], news: News[]): void {
+    if (citizens.length < CHIEF_MIN) {
+      return
+    }
+    if (town.chief && !isStale(town.chief, citizens)) {
+      return
+    }
+    const former = town.chief
+    const next = electChief(citizens)
+    if (!next || !next.nature) {
+      return
+    }
+    town.chief = { id: next.id, name: next.name, since: town.age, nature: { ...next.nature } }
+    const text = former ? `${town.name}: после ${former.name} вождём выбрали ${next.name}, ${describeNature(next.nature)}` : `${town.name}: вождём выбрали ${next.name}, ${describeNature(next.nature)}`
+    town.log = [text, ...town.log].slice(0, 6)
+    news.push({ text, topic: 'growth', point: { x: town.x, z: town.z } })
+  }
+  
+  private camp(huddled: readonly (Point & { town: number })[], seconds: number, news: News[]): void {
+    for (const spot of huddled) {
+      const town = this.town(spot.town)
+      if (!town || (town.shelters ?? []).some(site => Math.hypot(site.x - spot.x, site.z - spot.z) < CAMP_SIZE)) {
+        continue
+      }
+      const camps = town.camps ?? []
+      const camp = camps.find(site => Math.hypot(site.x - spot.x, site.z - spot.z) < CAMP_SIZE)
+      if (!camp) {
+        town.camps = [...camps, { x: spot.x, z: spot.z, time: seconds }].slice(-6)
+        continue
+      }
+      camp.time += seconds
+      if (camp.time >= CAMP_NEED && (town.shelters ?? []).length < 4) {
+        town.shelters = [...(town.shelters ?? []), { x: camp.x, z: camp.z }]
+        town.camps = camps.filter(site => site !== camp)
+        const text = `${town.name}: в пути сложили навес, где пережидают непогоду`
+        town.log = [text, ...town.log].slice(0, 6)
+        news.push({ text, topic: 'growth', point: { x: camp.x, z: camp.z } })
+      }
+    }
+  }
+  
+  private recall(marks: readonly Mark[], land: Land, calendar: number, news: News[]): void {
+    const towns = this.people.settlements()
+    for (const town of towns) {
+      if (town.haunts && town.haunts.length > 0) {
+        town.haunts = fadeHaunts(town.haunts, calendar, YEAR_SECONDS)
+      }
+    }
+    for (const mark of marks) {
+      const town = towns.find(candidate => candidate.id === mark.town)
+      const noted = town && noteHaunt(town.haunts ?? [], mark, land)
+      if (town && noted) {
+        town.haunts = noted
+      }
+    }
+    for (const town of towns) {
+      const fresh = town.haunts?.find(haunt => !haunt.told && isKnown(haunt))
+      if (!town.haunts || !fresh) {
+        continue
+      }
+      fresh.told = true
+      const text = fresh.kind === 'danger' ? `${town.name}: место обходят стороной, прозвали «${fresh.name}»` : `${town.name}: любимое место промысла прозвали «${fresh.name}»`
+      town.log = [text, ...town.log].slice(0, 6)
+      news.push({ text, topic: 'growth', point: { x: fresh.x, z: fresh.z } })
+    }
   }
   
   private bury(deaths: readonly Death[]): void {
@@ -95,6 +190,10 @@ export class Life {
   
   fields(): readonly Point[] {
     return this.people.fields()
+  }
+  
+  streams(): readonly Flow[] {
+    return this.people.streams()
   }
   
   roads(): readonly Highway[] {
@@ -266,11 +365,68 @@ export class Life {
       this.wear(town, seconds)
     }
     const society = this.people.advance(seconds, { ...land, wildlife: this.animals() })
-    this.people.settlements().forEach(town => this.remember(town))
+    this.people.settlements().forEach(town => {
+      this.remember(town)
+      this.routine(town, seconds, land.season)
+    })
     society.merged?.forEach(union => this.folk.migrate(union.from, union.into))
     this.cut = this.cut.filter(stump => (stump.age += seconds) < ROT)
     society.felled.forEach(point => this.fell(point))
-    return { ...society, lostAnimals: 0, dams: [], grazed: [], fertilized: [], seeded: [], doused: [] }
+    return { ...society, news: [...society.news, ...this.vows.splice(0)], lostAnimals: 0, dams: [], grazed: [], fertilized: [], seeded: [], doused: [] }
+  }
+  
+  omen(topic: string, point: Point): void {
+    if (!OMENS.includes(topic)) {
+      return
+    }
+    for (const town of this.people.settlements()) {
+      if (!town.omen && Math.hypot(town.x - point.x, town.z - point.z) < OMEN_REACH) {
+        town.omen = { topic, wait: OMEN_WAIT }
+      }
+    }
+  }
+  
+  private pray(town: Settlement, seconds: number): News | null {
+    if (town.faith) {
+      town.faith = Math.max(0, town.faith * 0.5 ** (seconds / (YEAR_SECONDS * FAITH_YEARS)))
+    }
+    if (!town.omen) {
+      return null
+    }
+    town.omen.wait -= seconds
+    if (town.omen.wait > 0 || town.houses.length === 0) {
+      return town.houses.length === 0 ? ((town.omen = undefined), null) : null
+    }
+    const sign = SIGNS[town.omen.topic] ?? 'знамение'
+    town.omen = undefined
+    town.faith = Math.min(1, (town.faith ?? 0) + 0.15)
+    town.feast = town.age + RITE
+    const text = `${town.name}: после ${sign} люди собрались на обряд и принесли дары`
+    town.log = [text, ...town.log].slice(0, 6)
+    return { text, topic: 'growth', point: { x: town.x, z: town.z } }
+  }
+  
+  private routine(town: Settlement, seconds: number, season = 0): void {
+    const rite = this.pray(town, seconds)
+    if (rite) {
+      this.vows.push(rite)
+    }
+    const farming = knows(town, 'garden') || knows(town, 'fields') || knows(town, 'herding')
+    if (season === SUMMER && farming) {
+      town.hay = Math.min(town.people * HAY_LIMIT, (town.hay ?? 0) + town.people * MOWING * seconds)
+    }
+    if (season === WINTER && town.hay) {
+      town.hay = Math.max(0, town.hay - Math.min(10, town.people / 8) * 0.01 * seconds)
+    }
+    const floor = knows(town, 'metal') ? 0 : TOOL_FLOOR
+    const mended = knows(town, 'metal') ? town.people * TOOL_UPKEEP * seconds : 0
+    town.tools = Math.max(floor, Math.min(1, (town.tools ?? 1) - town.people * TOOL_USE * seconds + mended))
+    if (knows(town, 'herbs')) {
+      town.remedies = Math.min(REMEDY_STOCK, (town.remedies ?? 0) + seconds * 0.02)
+    }
+    if (town.haunts && town.haunts.length > 0) {
+      town.haunts = fadeHaunts(town.haunts, seconds, YEAR_SECONDS)
+    }
   }
   
   private remember(town: Settlement): void {
@@ -307,11 +463,60 @@ export class Life {
       town.ailing = citizens.filter(person => person.ill > 0).length
       const grown = citizens.filter(person => person.job !== 'child')
       town.thinker = grown[Math.floor(town.age / 7) % Math.max(1, grown.length)]?.name
+      this.rule(town, citizens, nature.news)
+      const rite = this.pray(town, calendar)
+      if (rite) {
+        nature.news.push(rite)
+      }
       this.wear(town, calendar, Math.max(0, 1 - citizens.length / Math.max(1, town.people)))
     }
     const society = this.people.advance(calendar, { ...land, wildlife: this.animals() })
     society.merged?.forEach(union => this.folk.migrate(union.from, union.into))
     const deeds = this.folk.advance(seconds, land, this.people.settlements(), this.ecosystem.animals(), this.night, this.moment, rate)
+    this.people.settlements().forEach(town => {
+      town.parched = deeds.parched.includes(town.id) ? (town.parched ?? 0) + calendar : 0
+    })
+    this.recall(deeds.marks, land, calendar, nature.news)
+    this.camp(deeds.huddled, seconds, nature.news)
+    deeds.worn.forEach(id => {
+      const town = this.town(id)
+      if (town) {
+        town.tools = Math.max(knows(town, 'metal') ? 0 : TOOL_FLOOR, (town.tools ?? 1) - TOOL_WEAR)
+      }
+    })
+    deeds.mended.forEach(id => {
+      const town = this.town(id)
+      if (town) {
+        town.tools = Math.min(1, (town.tools ?? 1) + TOOL_MENDING)
+      }
+    })
+    this.people.settlements().forEach(town => {
+      town.cistern = Math.min(town.people * CISTERN_DEPTH, (town.cistern ?? 0) + (land.rain ?? 0) * seconds * town.people * CATCHING)
+    })
+    deeds.traded.forEach(trip => {
+      const story = this.people.caravan(trip.from, trip.to)
+      if (story) {
+        nature.news.push(story)
+      }
+    })
+    deeds.cistern.forEach(id => {
+      const town = this.town(id)
+      if (town) {
+        town.cistern = Math.max(0, (town.cistern ?? 0) - DRAUGHT)
+      }
+    })
+    deeds.helped.forEach(id => {
+      const town = this.town(id)
+      if (town) {
+        town.helped = (town.helped ?? 0) + 1
+      }
+    })
+    deeds.hay.forEach(cut => {
+      const town = this.town(cut.town)
+      if (town) {
+        town.hay = Math.min(town.people * HAY_LIMIT, (town.hay ?? 0) + cut.amount * rate)
+      }
+    })
     deeds.reaped.forEach(cut => {
       const load = this.people.reap(cut.town, cut)
       if (load > 0) {
@@ -335,7 +540,7 @@ export class Life {
     deeds.food.forEach(item => this.people.deliver(item.town, item.amount, 0))
     deeds.wood.forEach(item => this.people.deliver(item.town, 0, item.amount))
     deeds.built.forEach(site => this.people.raise(site, calendar * 0.05))
-    const farm = husbandry(calendar, this.people.settlements(), this.ecosystem, this.random)
+    const farm = husbandry(calendar, this.people.settlements(), this.ecosystem, this.random, land.season === WINTER)
     farm.food.forEach(item => this.people.deliver(item.town, item.amount, 0))
     farm.manure.forEach(item => this.people.fertilise(item.town, item.amount))
     deeds.departed.forEach(id => this.people.depart(id))
@@ -358,7 +563,7 @@ export class Life {
       mined: society.mined,
       pollution: society.pollution,
       doused: deeds.doused,
-      news: [...nature.news, ...society.news, ...farm.news, ...mourning],
+      news: [...nature.news, ...society.news, ...farm.news, ...mourning, ...this.vows.splice(0)],
     }
   }
 }

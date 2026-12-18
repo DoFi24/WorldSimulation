@@ -4,9 +4,9 @@ import { DAY_SECONDS, tide } from '../src/domain/time/Calendar'
 describe('приливы', () => {
   it('уровень колеблется в пределах метра и меняет знак', () => {
     const samples = Array.from({ length: 400 }, (_, i) => tide(i * 0.5))
-    expect(Math.max(...samples)).toBeGreaterThan(0.3)
-    expect(Math.min(...samples)).toBeLessThan(-0.3)
-    expect(Math.max(...samples.map(Math.abs))).toBeLessThanOrEqual(0.5)
+    expect(Math.max(...samples)).toBeGreaterThan(0.2)
+    expect(Math.min(...samples)).toBeLessThan(-0.2)
+    expect(Math.max(...samples.map(Math.abs))).toBeLessThanOrEqual(0.35)
   })
 
   it('два прилива в лунные сутки', () => {

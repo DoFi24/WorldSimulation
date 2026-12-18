@@ -47,4 +47,10 @@ describe('a sickness that travels', () => {
     const reached = (known: DiscoveryId[]) => [1, 2, 3, 4, 5, 6].filter(seed => outbreak(seed, known).neighbour.plagued !== undefined).length
     expect(reached(['healer', 'records'])).toBeLessThan(reached([]) - 1)
   }, 120_000)
+
+  it('is talked about along the road before it arrives', () => {
+    const { neighbour, news } = outbreak(2, [])
+    expect(news.some(text => text.includes('слух о море'))).toBe(true)
+    expect(neighbour.rumours?.some(rumour => rumour.kind === 'plague')).toBe(true)
+  }, 60_000)
 })

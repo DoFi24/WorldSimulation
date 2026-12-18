@@ -1,5 +1,7 @@
+import { reckoning } from '../domain/civilization/era'
 import { DEFAULT_GRID } from '../domain/world/GridSpec'
 import { WORLD_SIZES } from '../domain/world/WorldSize'
+import { CREDITS } from './credits'
 import { type LifeAction, type Stats, type WorldSession } from '../application/WorldSession'
 import { EVENTS, type EventId } from '../domain/events/EventSystem'
 import { KINDS, SPECIES, type AnimalKind } from '../domain/life/species'
@@ -23,6 +25,7 @@ export interface HudActions {
   toggleSound: () => boolean
   resetCamera: () => void
   overlay: (mode: number) => void
+  layer: (index: number) => void
   slice: (fraction: number) => void
   dayCycle: (enabled: boolean) => void
   clouds: (visible: boolean) => void
@@ -117,7 +120,7 @@ export class Hud {
       element('div', { className: 'past' }, element('span', { className: 'muted' }, 'Перемотка'), this.timeline),
       this.probe,
     )
-    root.append(this.topBar(), this.toolbox(), this.sidebar(), bottom, this.inspector.root, this.minimap.root, this.years, this.toast)
+    root.append(this.topBar(), this.toolbox(), this.sidebar(), bottom, this.inspector.root, this.minimap.root, this.years, this.toast, this.era)
     this.hint(root)
     this.select(this.selection)
     this.syncSpeed()
@@ -155,8 +158,16 @@ export class Hud {
     this.toastTimer = window.setTimeout(() => this.toast.classList.remove('shown'), 2600)
   }
   
+  private readonly era = element('div', { className: 'era' })
+  
   refresh(fps: number): void {
     const { year, month, day, hour } = dateOf(this.session.elapsed())
+    const fast = this.session.inChronicle()
+    this.era.classList.toggle('shown', fast)
+    if (fast) {
+      const sum = reckoning(this.session.life.people.settlements(), this.session.chronicle.entries(), year)
+      this.era.replaceChildren(element('strong', {}, `Год ${year}. ${sum.title}`), element('span', {}, `деревень ${sum.towns}, людей ${sum.people}, государств ${sum.states}`), ...(sum.lately ? [element('span', { className: 'muted' }, sum.lately)] : []))
+    }
     const weather = this.session.weather.state()
     const speed = this.session.currentSpeed()
     const clock = speed > 0 && speed <= flowOf('hour') ? `, ${hour} ч` : ''
@@ -254,7 +265,7 @@ export class Hud {
       element('div', { className: 'group' }, ...skips, element('label', { className: 'check' }, vigil, 'Стоп на важном')),
       element('div', { className: 'group' }, this.presetSelect, this.sizeSelect, button('Новый мир', () => this.actions.newWorld(this.presetSelect.value, Number(this.sizeSelect.value)), 'accent'), button('Отменить', this.actions.undo)),
       element('div', { className: 'group' }, button('Ссылка', this.actions.shareLink)),
-      element('div', { className: 'group' }, cinema, record, button('Фото', this.actions.photo), button('Камера', this.actions.resetCamera), button('Скрыть панели', () => document.body.classList.add('bare')), sound, this.fps),
+      element('div', { className: 'group' }, cinema, record, button('Фото', this.actions.photo), button('Камера', this.actions.resetCamera), button('Скрыть панели', () => document.body.classList.add('bare')), button('Лицензии', () => this.credits()), sound, this.fps),
     )
   }
   
@@ -342,6 +353,17 @@ export class Hud {
         mode === 0 ? 'active' : '',
       ),
     )
+    const layers = ['Без слоя', 'Население', 'Голод', 'Болезни', 'Войны', 'Торговля', 'Государства']
+    const layerButtons = layers.map((title, index) =>
+      button(
+        title,
+        () => {
+          this.actions.layer(index)
+          layerButtons.forEach((node, i) => node.classList.toggle('active', i === index))
+        },
+        index === 0 ? 'active' : '',
+      ),
+    )
     const day = element('input', { type: 'checkbox', checked: true })
     day.addEventListener('change', () => this.actions.dayCycle(day.checked))
     const labels = element('input', { type: 'checkbox', checked: true })
@@ -382,6 +404,8 @@ export class Hud {
           'div',
           {},
           element('div', { className: 'grid' }, ...overlayButtons),
+          element('p', { className: 'muted' }, 'Слой над картой мира:'),
+          element('div', { className: 'grid' }, ...layerButtons),
           slider('Разрез земли', 0.02, 1, 0.005, 1, v => this.actions.slice(v), v => (v >= 0.999 ? 'нет' : `${Math.round(v * 100)} %`)).root,
           element('label', { className: 'check' }, day, 'Смена дня и ночи'),
           element('label', { className: 'check' }, clouds, 'Облака'),
@@ -405,6 +429,17 @@ export class Hud {
       )
     })
     return element('aside', { className: 'panel right' }, element('nav', {}, ...tabs), ...pages.map(page => page.body))
+  }
+  
+  private credits(): void {
+    const open = document.querySelector('.credits')
+    if (open) {
+      open.remove()
+      return
+    }
+    const card = element('section', { className: 'panel credits' }, element('h3', {}, 'Лицензии и источники'), ...CREDITS.map(credit => element('p', {}, element('b', {}, `${credit.title}: `), credit.note)))
+    card.append(button('Закрыть', () => card.remove(), 'accent wide'))
+    document.body.append(card)
   }
   
   private hint(root: HTMLElement): void {

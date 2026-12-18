@@ -2,6 +2,7 @@ import { tsl } from './tsl'
 import * as THREE from 'three/webgpu'
 import type { AirData } from './air'
 import type { CellData, Node, PaintMap, ViewUniforms } from './shared'
+import type { RealmMaps } from './realm'
 import type { TextureName } from './textures'
 import { cellSpot, tiledSurface, type TiledSurface } from './tiledSurface'
 
@@ -14,7 +15,7 @@ function ramp(value: Node, colors: Node[]): Node {
   return colors.slice(1).reduce((result, color, i) => mix(result, color, clamp(scaled.sub(i), 0, 1)), colors[0])
 }
 
-export function createTerrain(cells: CellData, air: AirData, maps: Record<TextureName, THREE.Texture>, view: ViewUniforms, paint: PaintMap): TiledSurface {
+export function createTerrain(cells: CellData, air: AirData, maps: Record<TextureName, THREE.Texture>, view: ViewUniforms, paint: PaintMap, realm: RealmMaps): TiledSurface {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
   const { at, index } = cellSpot(cells)
   const neighbor = (dx: number, dz: number) => cells.surface(cells.indexAt(at.x.add(dx), at.y.add(dz)))
@@ -71,8 +72,38 @@ export function createTerrain(cells: CellData, air: AirData, maps: Record<Textur
   const grain = mx_noise_float(world.xz.mul(0.45)).mul(0.5).add(0.5)
   const dirt = sample('soil', flat.mul(2.2)).mul(vec3(1.9, 1.35, 0.9)).mul(grain.mul(0.3).add(0.85))
   color = mix(color, dirt, smoothstep(0.08, 0.75, trodden.add(grain.mul(0.18).sub(0.09))).mul(smoothstep(0.02, 0.15, trodden)).mul(float(1).sub(smoothstep(0.02, 0.1, fluid.x))))
+  const realmUv = world.xz.div(cells.plot).add(0.5)
+  const holdings = texture(realm.tint, realmUv)
+  const traces = texture(realm.marks, realmUv)
+  const spare = texture(realm.extra, realmUv)
+  const scarred = texture(realm.scars, realmUv)
+  const far = view.overview
+  const wet = smoothstep(0.02, 0.1, fluid.x)
+  const realms = view.layer.greaterThan(5.5).select(float(1), float(0))
+  const stripes = smoothstep(0.35, 0.65, sin(world.x.mul(0.8).add(world.z.mul(0.35)).add(mx_noise_float(world.xz.mul(0.03)).mul(6))).mul(0.5).add(0.5))
+  color = mix(color, color.mul(vec3(1.18, 1.08, 0.7)).add(vec3(0.05, 0.04, 0)), spare.b.mul(float(1).sub(wet)).mul(0.5))
+  color = mix(color, mix(vec3(0.62, 0.52, 0.28), vec3(0.78, 0.7, 0.34), stripes), traces.b.mul(far.mul(0.5).add(0.06)).mul(float(1).sub(wet)))
+  color = mix(color, color.mul(vec3(0.62, 0.74, 0.55)), spare.g.mul(0.4).mul(float(1).sub(wet)))
+  color = mix(color, holdings.rgb, holdings.a.mul(realms.mul(0.45)).mul(float(1).sub(wet.mul(0.6))))
+  const patchy = mx_noise_float(world.xz.mul(0.18)).mul(0.5).add(0.5)
+  const burn = smoothstep(0.25, 0.7, scarred.r.add(patchy.mul(0.25).sub(0.12))).mul(float(1).sub(wet))
+  color = mix(color, vec3(0.07, 0.06, 0.05).add(patchy.mul(0.05)), burn.mul(0.85))
+  const grey = smoothstep(0.2, 0.7, scarred.g.add(patchy.mul(0.2).sub(0.1))).mul(float(1).sub(wet))
+  color = mix(color, vec3(color.r.add(color.g).add(color.b).mul(0.333)).mul(vec3(0.9, 0.95, 0.85)), grey.mul(0.7))
+  const bare = smoothstep(0.2, 0.7, scarred.b.add(patchy.mul(0.25).sub(0.12))).mul(float(1).sub(wet))
+  color = mix(color, vec3(0.5, 0.38, 0.22).mul(patchy.mul(0.3).add(0.8)), bare.mul(0.6))
+  const paved = smoothstep(0.7, 0.9, traces.r)
+  color = mix(color, mix(vec3(0.7, 0.55, 0.34), vec3(0.88, 0.86, 0.8), paved), smoothstep(0.12, 0.55, traces.r).mul(far.mul(0.75)).mul(float(1).sub(wet)))
+  color = mix(color, holdings.rgb.mul(1.2).add(0.08), traces.a.mul(realms.mul(0.85)))
+  color = mix(color, vec3(0.8, 0.08, 0.04), smoothstep(0.2, 0.9, traces.g).mul(far.mul(0.3).add(0.2)))
+  color = mix(color, color.mul(vec3(1.45, 0.9, 0.45)), far.mul(view.autumn).mul(0.35))
+  color = mix(color, color.mul(0.5).add(vec3(0.5, 0.52, 0.58)), far.mul(view.winter).mul(0.22))
+  color = mix(color, color.mul(vec3(0.78, 1.12, 0.74)), far.mul(view.spring).mul(0.3))
+  const heat = spare.a.mul(view.layer.greaterThan(0.5).select(float(1), float(0)))
+  const layerTone = view.layer.lessThan(1.5).select(vec3(0.2, 0.85, 0.95), view.layer.lessThan(2.5).select(vec3(1, 0.62, 0.1), view.layer.lessThan(3.5).select(vec3(0.5, 0.95, 0.2), view.layer.lessThan(4.5).select(vec3(1, 0.15, 0.1), vec3(0.3, 0.6, 1)))))
+  color = mix(color, layerTone, smoothstep(0.05, 0.9, heat).mul(0.8))
   color = mix(color, vec3(0.55, 0.72, 0.85), smoothstep(0.02, 0.35, ground.w))
-  color = mix(color, sample('snow', flat).mul(1.15), smoothstep(0.02, 0.45, ground.z))
+  color = mix(color, sample('snow', flat).mul(1.15), smoothstep(0.006, 0.16, ground.z))
   color = mix(color, color.mul(vec3(0.62, 0.64, 0.7)), smoothstep(0.1, 0.7, trodden).mul(smoothstep(0.02, 0.3, ground.z)))
   
   color = color.mul(float(1).sub(smoothstep(0.002, 0.05, fluid.x).mul(0.32)))
@@ -110,7 +141,8 @@ export function createTerrain(cells: CellData, air: AirData, maps: Record<Textur
   const fireLight = vec3(1.4, 0.3, 0.02).mul(smoothstep(0.02, 0.6, climate.z)).mul(smoothstep(0.35, 0.7, flame))
   const distance = vec2(world.x, world.z).sub(view.cursor.xy).length()
   const ring = smoothstep(2.2, 0.4, abs(distance.sub(view.cursor.z))).mul(view.cursor.z.greaterThan(0).select(float(1), float(0)))
-  material.emissiveNode = lavaLight.add(fireLight).add(view.cursorColor.mul(ring).mul(0.9))
+  const lamps = vec3(1, 0.7, 0.34).mul(spare.r).mul(float(1).sub(view.daylight)).mul(far.mul(0.8).add(0.35))
+  material.emissiveNode = lavaLight.add(fireLight).add(lamps).add(view.cursorColor.mul(ring).mul(0.9))
   material.maskNode = world.z.lessThan(view.slice)
   
   return tiledSurface(cells, material, SKIRT, mesh => {

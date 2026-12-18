@@ -19,7 +19,7 @@ const wanted = (town: Settlement): [AnimalKind, number][] => [
   ['steed', knows(town, 'horses') ? Math.min(6, Math.ceil(town.people / 12)) : 0],
 ]
 
-export function husbandry(seconds: number, towns: readonly Settlement[], ecosystem: Ecosystem, random: Random): { food: { town: number; amount: number }[]; manure: { town: number; amount: number }[]; news: News[] } {
+export function husbandry(seconds: number, towns: readonly Settlement[], ecosystem: Ecosystem, random: Random, winter = false): { food: { town: number; amount: number }[]; manure: { town: number; amount: number }[]; news: News[] } {
   const manure: { town: number; amount: number }[] = []
   const food: { town: number; amount: number }[] = []
   const news: News[] = []
@@ -39,7 +39,11 @@ export function husbandry(seconds: number, towns: readonly Settlement[], ecosyst
         ecosystem.introduce(kind, pen.x + (random() - 0.5) * 16, pen.z + (random() - 0.5) * 16, pen)
       }
     }
-    food.push({ town: town.id, amount: own.length * 0.02 * seconds })
+    const fed = !winter || (town.hay ?? 0) > 0 || own.length === 0
+    if (winter && fed) {
+      town.hay = Math.max(0, (town.hay ?? 0) - own.length * 0.01 * seconds)
+    }
+    food.push({ town: town.id, amount: own.length * 0.02 * seconds * (fed ? 1 : 0.3) })
     manure.push({ town: town.id, amount: own.filter(animal => animal.kind !== 'dog').length * 0.012 * seconds })
     const dogs = own.filter(animal => animal.kind === 'dog').length
     const wolf = knows(town, 'dogs') && dogs < DOGS ? ecosystem.animals().find(animal => animal.kind === 'wolf' && animal.energy > 0.6 && Math.hypot(animal.x - town.x, animal.z - town.z) < 90) : undefined

@@ -3,6 +3,8 @@ import type { DiscoveryId } from '../knowledge/discoveries'
 import type { News, Point } from '../life/Land'
 import type { Place } from './exploration'
 import type { DeathCause } from '../people/death'
+import type { Haunt } from '../people/haunts'
+import type { Chief } from './chief'
 import type { Mineral } from './deposits'
 import type { Port } from './sea'
 import type { Terrain } from './layout'
@@ -55,6 +57,20 @@ export interface Canal extends Road {
   tended?: number
 }
 
+export interface Rumour {
+  about: number
+  kind: 'plague' | 'hunger'
+  until: number
+}
+
+export interface Flow {
+  from: Point
+  to: Point
+  size: number
+  born: number
+  kind: 'move' | 'found'
+}
+
 export interface Site extends Point {
   name: string
 }
@@ -74,6 +90,8 @@ export interface Settlement extends Point {
   pondered?: number
   losses?: number
   burnt?: number
+  inundated?: number
+  feud?: number
   ailing?: number
   toil?: number
   cramped?: number
@@ -101,6 +119,20 @@ export interface Settlement extends Point {
   aqueduct?: Point
   wheel?: Point
   places?: Place[]
+  haunts?: Haunt[]
+  hay?: number
+  helped?: number
+  remedies?: number
+  customs?: string[]
+  tools?: number
+  rumours?: Rumour[]
+  chief?: Chief
+  salted?: number
+  cistern?: number
+  faith?: number
+  omen?: { topic: string; wait: number }
+  shelters?: Point[]
+  camps?: (Point & { time: number })[]
   ties?: Record<number, number>
   raid?: Raid
   mills: Point[]
@@ -150,6 +182,7 @@ export interface Settlement extends Point {
   dispatched?: number
   supplied?: boolean
   tainted?: number
+  parched?: number
   route?: { path: Point[] | null; surveyed: number }
   log: string[]
 }

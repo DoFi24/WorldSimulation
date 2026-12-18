@@ -427,6 +427,19 @@ nav button {
   padding: 16px;
 }
 
+.credits {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 460px;
+  padding: 16px;
+  z-index: 20;
+}
+
+.credits p {
+  margin-bottom: 8px;
+}
+
 .hint p {
   margin-bottom: 8px;
 }
@@ -452,4 +465,32 @@ body:has(#notice) .hint {
   margin: 8px 0 6px;
   color: #8fa3bd;
   cursor: pointer;
+}
+
+.era {
+  position: fixed;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 18px;
+  border-radius: 12px;
+  background: rgba(14, 20, 30, 0.72);
+  pointer-events: none;
+  text-align: center;
+}
+
+.era.shown {
+  display: flex;
+}
+
+.era strong {
+  font-size: 15px;
+}
+
+.era span {
+  font-size: 12px;
 }

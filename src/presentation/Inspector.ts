@@ -1,3 +1,4 @@
+import { describeChief } from '../domain/civilization/chief'
 import { outlookOf } from '../domain/civilization/outlook'
 import { MINERALS } from '../domain/civilization/deposits'
 import { describeNature } from '../domain/people/nature'
@@ -19,7 +20,7 @@ const mood = (standing: number): string => (standing >= 0.3 ? 'друзья' : s
 const TERRAINS = { meadow: 'луг', river: 'берег', forest: 'лес', steppe: 'степь', swamp: 'болото' }
 const STATES = { wander: 'бродит', graze: 'кормится', seek: 'ищет пищу', drink: 'идёт на водопой', home: 'возвращается домой', sleep: 'спит', flee: 'убегает', stalk: 'подкрадывается', hunt: 'гонится за добычей', eat: 'ест добычу', follow: 'держится возле матери', rest: 'переводит дух', leave: 'улетает на зимовку' }
 
-const JOBS = { farmer: 'пахарь', hunter: 'охотник', fisher: 'рыбак', lumberjack: 'лесоруб', builder: 'строитель', guard: 'сторож', shepherd: 'пастух', child: 'ребёнок', smith: 'кузнец', potter: 'гончар', miller: 'мельник', scout: 'разведчик' }
+const JOBS = { farmer: 'пахарь', hunter: 'охотник', fisher: 'рыбак', lumberjack: 'лесоруб', builder: 'строитель', guard: 'сторож', shepherd: 'пастух', child: 'ребёнок', smith: 'кузнец', potter: 'гончар', miller: 'мельник', scout: 'разведчик', healer: 'знахарь', trader: 'купец' }
 const DEEDS = { sleep: 'спит дома', home: 'идёт домой', walk: 'в пути', work: 'за работой', hunt: 'на охоте', carry: 'несёт добычу домой', flee: 'спасается', douse: 'тушит пожар', gather: 'на сходке у колодца', chat: 'беседует', water: 'ходит по воду', dance: 'пляшет на празднике', shelter: 'пережидает непогоду' }
 const LOADS = { meat: 'мясо', fish: 'рыбу', wood: 'брёвна', water: 'воду', grain: 'сноп', timber: 'брёвна на стройку' }
 
@@ -202,9 +203,15 @@ export class Inspector {
           ['Занятие', JOBS[person.job]],
           ['Сейчас', DEEDS[person.state]],
           ['Лет', String(Math.floor(person.age))],
+          ['Мастерство', person.job === 'child' ? 'учится' : percent(person.skill ?? 0)],
           ['Усталость', percent(person.fatigue ?? 0)],
+          ['Жажда', percent(person.thirst ?? 0)],
+          ['Голод', percent(person.hunger ?? 0)],
+          ['Холод', percent(person.cold ?? 0)],
           ['Родители', person.parents?.join(', ') ?? 'пришли издалека'],
           ['Семья', this.session.life.person(person.spouse ?? -1)?.name ?? 'пока нет'],
+          ['Дети', String(this.session.life.folk.residents().filter(other => other.motherId === person.id || other.fatherId === person.id).length)],
+          ['Должность', this.session.life.town(person.town)?.chief?.id === person.id ? 'вождь' : 'нет'],
           ['Придумано', this.session.life.town(person.town)?.sages?.filter(sage => sage.name === person.name).map(sage => discoveryOf(sage.id).title.toLowerCase()).join(', ') || 'ничего'],
           ['Здоровье', person.ill > 0 ? 'болеет' : 'здоров'],
           ['Нрав', person.nature ? describeNature(person.nature) : 'неизвестен'],
@@ -232,14 +239,25 @@ export class Inspector {
         rows: [
           ['Жителей', String(Math.round(town.people))],
           ['Домов', String(town.houses.length)],
+          ['Вождь', describeChief(town)],
           ['Звание', town.hall ? 'союзный город' : titleOf(town)],
           ...(town.hall ? ([['Ратуша и стены', 'есть'], ['Районы', town.quarters?.map(quarter => quarter.name).join(', ') || 'пока один центр']] as [string, string][]) : []),
           ...(town.port ? ([['Море', [town.pier ? 'причал' : 'берег', knows(town, 'shipbuilding') ? 'верфь' : '', town.ships ? `кораблей ${town.ships}` : ''].filter(Boolean).join(', ')], ['За морем', FOREIGNERS.map((foreign, k) => `${foreign.name}: ${mood(people.standing(k))}`).join(', ')]] as [string, string][]) : []),
           ['Постройки', [workshop(town) ? 'мастерская' : '', knows(town, 'metal') ? 'кузница' : '', garrison(town) ? 'казармы и плац' : '', { none: '', fence: 'частокол с воротами', stone: 'каменные стены с воротами' }[rampart(town)], town.weir ? 'плотина' : '', town.sewer ? 'канал для стоков' : ''].filter(Boolean).join(', ') || 'только дома'],
           ['Полей', String(town.fields.length)],
           ['Запас еды', town.hungry ? 'голод' : String(Math.round(town.food))],
+          ['Травы и снадобья', String(Math.floor(town.remedies ?? 0))],
+          ['Вера', (town.faith ?? 0) > 0.05 ? `${Math.round((town.faith ?? 0) * 100)} %` : 'нет'],
+          ['Слухи', town.rumours?.filter(rumour => rumour.until > town.age).map(rumour => `${rumour.kind === 'plague' ? 'мор' : 'голод'} в ${this.session.life.town(rumour.about)?.name ?? 'дальнем селе'}`).join(', ') || 'тихо'],
+          ['Дождевая вода', String(Math.round(town.cistern ?? 0))],
+          ['Орудия', `${Math.round((town.tools ?? 1) * 100)} %`],
+          ['Укрытия в пути', String(town.shelters?.length ?? 0)],
+          ['Обычаи', town.customs?.join(', ') || 'пока нет'],
+          ['Соседская помощь', String(town.helped ?? 0)],
+          ['Сено на зиму', String(Math.round(town.hay ?? 0))],
           ['Урожай на поле', `${Math.round((town.fields.reduce((sum, field) => sum + (field.crop ?? 0), 0) / Math.max(1, town.fields.length)) * 100)} %`],
           ['Уклад', TECHNOLOGIES[town.tech]],
+          ['Памятные места', town.haunts?.filter(haunt => haunt.told).map(haunt => haunt.name).join(', ') || 'пока нет'],
           ['Нашли', town.places?.map(place => PLACE_NAMES[place.kind]).join(', ') || 'пока ничего'],
           ['Добывают и выменивают', town.supply?.map(kind => MINERALS[kind]).join(', ') || 'ничего'],
           ['Соседи', neighbours(town, this.session.life.people.settlements())],

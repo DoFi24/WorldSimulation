@@ -52,7 +52,7 @@ export function generateWorld(grid: GridSpec, preset: Preset, seed: number): Flo
       cells[i + Field.moisture] = water > 0 ? 1 : column.moisture
       cells[i + Field.grass] = alive
       const region = regions[z * size + x]
-      const sparse = 0.52 - (region ? woodedness(region) * 0.24 : 0)
+      const sparse = 0.52 - (region ? woodedness(region) * 0.24 : 0) - (column.woods ?? 0)
       cells[i + Field.trees] = patch > sparse && loose > 1 ? Math.min(1, alive * (patch - sparse) * 5) : 0
       const cold = cells[i + Field.temperature] < 9
       const arid = column.moisture < 0.3 || column.sand > 0.7

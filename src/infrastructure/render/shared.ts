@@ -27,6 +27,8 @@ export function createViewUniforms() {
     slice: uniform(100000),
     sliceRow: uniform(0),
     overlay: uniform(0),
+    overview: uniform(0),
+    layer: uniform(0),
     time: uniform(0),
     daylight: uniform(1),
     mist: uniform(0),

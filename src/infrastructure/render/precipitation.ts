@@ -31,7 +31,7 @@ export function createPrecipitation(plot: number, air: AirData) {
   const height: Node = mod(hash(instanceIndex.add(3)).mul(CEILING).sub(clock.mul(speed)), float(CEILING))
   const fallen = float(CEILING).sub(height)
   const shown = hash(instanceIndex.add(4)).lessThan(sky.w.mul(300)).select(float(1), float(0))
-  const width = snowing.select(float(0.5), float(0.3))
+  const width = snowing.select(float(0.5), float(0.14))
   const length = snowing.select(float(0.5), float(11))
   const drag = snowing.select(float(0.5), float(0.12))
   const corner: Node = positionGeometry

@@ -51,7 +51,7 @@ export function dayInfo(clock: number): DayInfo {
 
 const TIDE_SECONDS = DAY_SECONDS * 0.517
 const SPRING_SECONDS = DAY_SECONDS * 14.8
-const TIDE_RANGE = 0.5
+const TIDE_RANGE = 0.35
 
 export function tide(elapsed: number): number {
   const spring = 0.7 + 0.3 * Math.cos((elapsed / SPRING_SECONDS) * Math.PI * 2)

@@ -2,7 +2,7 @@ import type { ChronicleEntry, Topic } from './Chronicle'
 
 const GRAVE: Topic[] = ['founded', 'abandoned', 'hunger', 'conflict', 'quake', 'eruption', 'meteor', 'tsunami', 'tornado', 'flood', 'wildfire', 'shortage', 'epoch', 'destroyed']
 const EVERYDAY: Topic[] = ['technology', 'growth', 'recovery']
-const MOMENTOUS = /большой город|великий город|теперь это город|срослись|союз|обоз|поветрие|Мор в|Раскол|тесноте и грязи|вырублен|Прошло |Появился новый мир/
+const MOMENTOUS = /большой город|великий город|теперь это город|срослись|союз|обоз|поветрие|Мор в|Раскол|тесноте и грязи|вырублен|вождём выбрали|идут войной|в набег|Война за|Прошло |Появился новый мир/
 const ECHO_YEARS = 2
 
 const weighty = ({ topic, text, because }: ChronicleEntry): boolean =>

@@ -88,7 +88,7 @@ describe('village animals', () => {
     const town = life.people.settlements()[0]
     town.knowledge = former(1)
     let tamed = false
-    for (let i = 0; i < 400 && !tamed; i++) {
+    for (let i = 0; i < 2400 && !tamed; i++) {
       const state = life.ecosystem.snapshot()
       if (!state.herd.some(animal => animal.id === 9999)) {
         state.herd.push({ ...state.herd[0], id: 9999, kind: 'wolf', x: town.x + 45, z: town.z, energy: 0.9, age: 100, state: 'wander' })

@@ -22,6 +22,7 @@ export interface Column {
   snow: number
   pond?: number
   marsh?: number
+  woods?: number
 }
 
 export interface Preset {

@@ -6,9 +6,10 @@ import { DEEDS, deedOf, type Deed } from './deed'
 import { paint } from './figures'
 import { pose } from './pose'
 
-const SHIRTS: Record<Job, number> = { farmer: 0xd9b23f, hunter: 0x3f7a3a, fisher: 0x2f7fb5, lumberjack: 0x9c4a2c, builder: 0xc96f2e, guard: 0x8a2f3a, shepherd: 0xe6e0d0, child: 0xc65f9a, smith: 0x454a52, potter: 0xb06a48, miller: 0xf2efe4, scout: 0x2f8f7f }
+const SHIRTS: Record<Job, number> = { farmer: 0xd9b23f, hunter: 0x3f7a3a, fisher: 0x2f7fb5, lumberjack: 0x9c4a2c, builder: 0xc96f2e, guard: 0x8a2f3a, shepherd: 0xe6e0d0, child: 0xc65f9a, smith: 0x454a52, potter: 0xb06a48, miller: 0xf2efe4, scout: 0x2f8f7f, healer: 0x7fb36a, trader: 0x7a3f8f }
 const LOADS = { meat: 0x9b2f25, fish: 0xb9d6e4, wood: 0x6b4a2a, water: 0x3f8fd0, grain: 0xe0bc4a, timber: 0x8a6134 }
 const CAPACITY = 380
+const ELDERLY = 62
 const WANDER = 12
 const COAT = new THREE.Color(0x3a3028)
 const MOURNING = new THREE.Color(0x1c1a1e)
@@ -39,6 +40,9 @@ export class Crowd {
   private readonly legs = this.mesh(paint([[box(0.28, 0.95, 0.28, 0, -0.47, 0), 0x46382c]]), CAPACITY * 2)
   private readonly arms = this.mesh(paint([[box(0.22, 0.85, 0.22, 0, -0.4, 0), 0xd9b08c]]), CAPACITY * 2)
   private readonly spears = this.mesh(paint([[box(0.1, 2.9, 0.1, 0, 1.6, 0.62), 0x7a5a38], [new THREE.ConeGeometry(0.16, 0.5, 5).translate(0, 3.3, 0.62), 0xbfc5cc]]), CAPACITY)
+  private readonly banners = this.mesh(paint([[box(0.08, 1.2, 0.08, 0, 3.6, 0.62), 0x5a3b22], [box(0.9, 0.6, 0.05, 0.45, 3.9, 0.62), 0xb8231f], [box(0.3, 0.3, 0.06, 0.45, 3.9, 0.62), 0xf2e2a0]]), CAPACITY)
+  private readonly staffs = this.mesh(paint([[box(0.09, 2.1, 0.09, 0.45, 1.05, 0.55), 0x7a5a38], [box(0.2, 0.12, 0.14, 0.45, 2.1, 0.55), 0x5a3b22]]), CAPACITY)
+  private readonly herbs = this.mesh(paint([[box(0.5, 0.45, 0.6, -0.6, 1.5, 0.1), 0x8a6a3a], [box(0.4, 0.3, 0.5, -0.6, 1.85, 0.1), 0x5fa84a], [box(0.2, 0.25, 0.2, -0.6, 2.1, 0.15), 0xd9d46a]]), CAPACITY)
   private readonly loads = this.mesh(box(0.55, 0.6, 0.9, -0.55, 1.55, 0), CAPACITY, false)
   private readonly bows = this.mesh(paint([[new THREE.TorusGeometry(0.85, 0.06, 4, 10, Math.PI).rotateZ(-Math.PI / 2).translate(0.35, 1.55, 0.62), 0x7a5a38], [box(0.02, 1.7, 0.02, 0.35, 1.55, 0.62), 0xe8e4da]]), CAPACITY)
   private readonly arrows = this.mesh(paint([[box(1.5, 0.08, 0.08), 0x7a5a38], [new THREE.ConeGeometry(0.14, 0.4, 4).rotateZ(-Math.PI / 2).translate(0.9, 0, 0), 0xbfc5cc]]), 60)
@@ -74,6 +78,9 @@ export class Crowd {
     let mounted = 0
     const used = new Map<Deed, number>()
     let wrapped = 0
+    let leaning = 0
+    let flying = 0
+    let gathering = 0
     for (const person of residents) {
       const indoors = person.state === 'sleep'
       if (indoors || shown >= CAPACITY || !sight.sees(person, WANDER) || sight.away(person, heightAt(map, person.x, person.z)) > rangeOf('person')) {
@@ -113,8 +120,17 @@ export class Crowd {
         used.set(deed, at + 1)
         this.attach(this.tools.get(deed)!, at, [0.25, 1.85, 0.52], deed === 'angle' ? swing * 0.4 : swing)
       }
+      if (person.age >= ELDERLY && person.job !== 'child') {
+        this.staffs.setMatrixAt(leaning++, this.root.matrix)
+      }
+      if (person.job === 'healer') {
+        this.herbs.setMatrixAt(gathering++, this.root.matrix)
+      }
       if (person.job === 'guard') {
         this.spears.setMatrixAt(armed++, this.root.matrix)
+        if (person.raiding) {
+          this.banners.setMatrixAt(flying++, this.root.matrix)
+        }
       }
       if (person.job === 'hunter') {
         this.bows.setMatrixAt(archers++, this.root.matrix)
@@ -134,7 +150,7 @@ export class Crowd {
         this.loads.setColorAt(laden++, this.color.set(LOADS[person.carrying]))
       }
     }
-    const counts: [THREE.InstancedMesh, number][] = [[this.torsos, shown], [this.heads, shown], [this.legs, shown * 2], [this.arms, shown * 2], [this.spears, armed], [this.hats, capped], [this.coats, wrapped], [this.horses, mounted], [this.logs, hauled], ...DEEDS.map((deed): [THREE.InstancedMesh, number] => [this.tools.get(deed)!, used.get(deed) ?? 0]), [this.bows, archers], [this.arrows, loosed], [this.loads, laden]]
+    const counts: [THREE.InstancedMesh, number][] = [[this.torsos, shown], [this.heads, shown], [this.legs, shown * 2], [this.arms, shown * 2], [this.spears, armed], [this.hats, capped], [this.coats, wrapped], [this.staffs, leaning], [this.banners, flying], [this.herbs, gathering], [this.horses, mounted], [this.logs, hauled], ...DEEDS.map((deed): [THREE.InstancedMesh, number] => [this.tools.get(deed)!, used.get(deed) ?? 0]), [this.bows, archers], [this.arrows, loosed], [this.loads, laden]]
     for (const [mesh, count] of counts) {
       mesh.count = count
       mesh.visible = count > 0
